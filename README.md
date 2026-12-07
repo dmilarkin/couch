@@ -10,10 +10,12 @@ An IPTV app for Google TV (built for a TCL set, works on any Android TV / Google
 - **Library filter:** switch off whole languages (say, Greek) or individual provider categories. Hidden things disappear everywhere: home, browse, search and live TV.
 - Merges duplicate copies of movies and series (4K, FHD, HD, other languages, and service tags like `NF`, `SC`, `AMZN` or `DSNP`) into one title with a version picker. Tags your provider puts in front of many titles are spotted automatically.
 - **Plan to Watch:** a list for later, separate from My List. Movies leave it once you've watched them.
-- **Discover** (needs a free TMDB key): live rows matched against your library, so everything in them is playable. Trending this week, new releases, Best of A24 / Neon / Studio Ghibli / Pixar / Blumhouse, best documentaries, horror, sci-fi, thrillers, classics, top series and more. With an OMDb key there's also a Rotten Tomatoes 90%+ row. The lists refresh on their own: trending twice a day, the rest every few days.
-- **Streaming services and genres** (top of Discover, on the TV and the phone): pick Netflix, Prime Video, Disney+, Max, Apple TV+, Hulu, Paramount+ or Peacock to see what in your library is streaming there right now, or pick a genre like Horror or Comedy. Switch between Movies and Series, Popular and Top rated. Service availability comes from JustWatch through TMDB and uses your TV's country; your provider's own "Netflix" or "Amazon" categories are folded in too, so the service pages still work without a TMDB key, just with fewer titles.
-- **Phone shortcut on the TV**: a small QR code sits in the top right of the main screens. Scan it with any phone camera to open the remote.
-- Remembers where you stopped in every movie and episode. Continue Watching, My List, and the next episode playing automatically.
+- **Discover** (needs a free TMDB key): about 80 live rows matched against your library, so everything in them is playable. Trending today and this week, popular right now, new releases, new episodes this week, best of the past year, hidden gems, top rated of all time, studios (A24, Neon, Ghibli, Pixar, Marvel, DreamWorks, Blumhouse, Focus, Searchlight), best of every genre, themes (heists, time travel, true stories, superheroes and more), decades, world cinema (British, French, Korean, Japanese, Spanish, Italian, Indian), and series rows like miniseries, K-dramas and anime. Christmas movies show up in November and December. With an OMDb key there's also a Rotten Tomatoes 90%+ row. The lists refresh on their own.
+- **Genre pages** (top of Discover, on the TV and the phone): pick Horror, Comedy, Sci-Fi and so on for everything in your library in that genre, Movies or Series, Popular or Top rated. Works best with a TMDB key; without one it uses the genres your provider puts in category names.
+- **Phone shortcut on the TV**: a QR code sits in the top right of the main screens. Scan it with any phone camera to open the remote.
+- **Library update progress**: the top bar shows the percentage while the library updates, and Settings and the phone show the details ("Saving movies · 12,000 of 31,245").
+- **Keys stay active**: Couch uses each API key when it opens (at most twice a day), so keys that lapse when unused, like OpenSubtitles, don't expire. The phone's Settings shows whether each key works.
+- Remembers where you stopped in every movie and episode. Continue Watching, My List, and the next episode playing automatically. Titles count as watched at 90% (or with 3 minutes left), so end credits don't leave them stuck in Continue Watching. Remove anything from Continue Watching with a long press of OK on the TV, or the Remove link on the phone; it comes back if you watch it again.
 - Series: season tabs and an episode strip.
 - Player: playback speed (0.5x to 2x), quality (stream variants or the provider's versions), audio tracks, built-in subtitles, online subtitles from OpenSubtitles, zoom modes. Live TV has channel up/down and a now/next guide.
 - Optional ratings and artwork from TMDB, plus IMDb and Rotten Tomatoes scores from OMDb.
@@ -75,7 +77,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 **On the TV remote**
 
-- Home: move across posters and the backdrop changes. OK opens a title. On Continue Watching, OK resumes right away and a long press opens the details.
+- Home: move across posters and the backdrop changes. OK opens a title. On Continue Watching, OK resumes right away and a long press opens a menu (details, or remove it).
 - Movies and Series tabs: filter by category, language, decade and genre, and sort by date, rating or title.
 - Live TV: categories on the left, channels in the middle, the guide on the right. Hold OK on a channel to add it to Favorites.
 - Player, with the controls hidden: left/right skips 10 seconds (hold to go faster), OK pauses, up/down shows the controls. On live TV, up/down changes the channel.
