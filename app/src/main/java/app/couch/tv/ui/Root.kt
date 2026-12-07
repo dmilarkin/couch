@@ -66,6 +66,7 @@ fun MainScreen(app: CouchApp, nav: Nav, syncing: Boolean) {
             Tab.Movies -> key("movie") { BrowseScreen(app, nav, "movie") }
             Tab.Series -> key("series") { BrowseScreen(app, nav, "series") }
             Tab.Live -> LiveScreen(app, nav)
+            Tab.Discover -> DiscoverScreen(app, nav)
             Tab.Search -> SearchScreen(app, nav)
             Tab.Settings -> SettingsScreen(app, nav)
         }

@@ -29,6 +29,8 @@ data class Config(
     val filterChosen: Boolean = false,
     /** When on, only phones that scanned the QR code (which carries a secret) can use the remote. */
     val requirePairing: Boolean = false,
+    /** Open Couch automatically when the TV turns on or wakes from standby. */
+    val autoStart: Boolean = false,
 ) {
     val isConfigured: Boolean get() = server.isNotBlank() && username.isNotBlank()
 
@@ -106,6 +108,7 @@ class Prefs(ctx: Context) {
         hiddenCats = (sp.getStringSet("hiddenCats", null) ?: emptySet()).toSet(),
         filterChosen = sp.getBoolean("filterChosen", false),
         requirePairing = sp.getBoolean("requirePairing", false),
+        autoStart = sp.getBoolean("autoStart", false),
     )
 
     private fun save(c: Config) {
@@ -128,6 +131,7 @@ class Prefs(ctx: Context) {
             .putStringSet("hiddenCats", HashSet(c.hiddenCats))
             .putBoolean("filterChosen", c.filterChosen)
             .putBoolean("requirePairing", c.requirePairing)
+            .putBoolean("autoStart", c.autoStart)
             .apply()
     }
 
@@ -150,6 +154,22 @@ class Prefs(ctx: Context) {
         }
 
     val osTokenAt: Long get() = sp.getLong("osTokenAt", 0L)
+
+    /** Bumped when the title parser changes, so the library gets re-read with the new rules. */
+    var catalogVersion: Int
+        get() = sp.getInt("catalogVersion", 0)
+        set(v) {
+            sp.edit().putInt("catalogVersion", v).apply()
+        }
+
+    /** OMDb's free plan allows 1,000 lookups a day; keep Couch's own use well below that. */
+    fun takeOmdbBudget(maxPerDay: Int = 300): Boolean {
+        val day = (System.currentTimeMillis() / 86_400_000L).toInt()
+        val used = if (sp.getInt("omdbDay", -1) == day) sp.getInt("omdbUsed", 0) else 0
+        if (used >= maxPerDay) return false
+        sp.edit().putInt("omdbDay", day).putInt("omdbUsed", used + 1).apply()
+        return true
+    }
 
     /** Short secret embedded in the QR code so only your phone can control the TV. */
     val remoteToken: String by lazy {

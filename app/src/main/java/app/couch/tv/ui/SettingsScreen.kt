@@ -24,14 +24,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import app.couch.tv.AutoStart
 import app.couch.tv.BuildConfig
+import app.couch.tv.CrashLog
 import app.couch.tv.CouchApp
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class SettingsPicker { PrefLang, SubLang, Ua }
+private enum class SettingsPicker { PrefLang, SubLang, Ua, PermissionHelp }
 
 val SUB_LANGS = listOf(
     "en" to "English", "fr" to "French", "es" to "Spanish", "de" to "German", "it" to "Italian",
@@ -59,6 +65,13 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
     var langs by remember { mutableStateOf<List<String>>(emptyList()) }
     var counts by remember { mutableStateOf(Triple(0, 0, 0)) }
     val url = app.remoteUrl()
+    val ctx = LocalContext.current
+    var canAutoOpen by remember { mutableStateOf(AutoStart.hasPermission(ctx)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Re-check the permission whenever we come back from the TV's settings screen.
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { canAutoOpen = AutoStart.hasPermission(ctx) }
+    }
 
     LaunchedEffect(sync.finishedAt) {
         langs = app.repo.browseOptions("movie").langs
@@ -93,6 +106,32 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             item {
                 SettingRow("Preferred language", "${cfg.prefLang}. Picked first when a movie has several versions, and gets audio priority.") {
                     picker = SettingsPicker.PrefLang
+                }
+            }
+            item { Section("Startup") }
+            item {
+                ToggleRow(
+                    "Open Couch when the TV turns on",
+                    when {
+                        !cfg.autoStart -> "Skip the Google TV home screen and land straight in Couch"
+                        canAutoOpen -> "On. Couch opens whenever the TV wakes up."
+                        else -> "Almost there: Couch still needs the permission below"
+                    },
+                    cfg.autoStart,
+                ) {
+                    val turningOn = !cfg.autoStart
+                    app.prefs.update { it.copy(autoStart = turningOn) }
+                    AutoStart.sync(ctx)
+                    if (turningOn && !AutoStart.hasPermission(ctx) && !AutoStart.openPermissionScreen(ctx)) {
+                        picker = SettingsPicker.PermissionHelp
+                    }
+                }
+            }
+            if (cfg.autoStart && !canAutoOpen) {
+                item {
+                    SettingRow("Allow Couch to open itself", "Opens the TV setting. Switch Couch on under \"Display over other apps\", then press Back.") {
+                        if (!AutoStart.openPermissionScreen(ctx)) picker = SettingsPicker.PermissionHelp
+                    }
                 }
             }
             item { Section("Phone remote") }
@@ -147,6 +186,14 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
                 }
                 InfoRow("Online subtitles (OpenSubtitles)", osDetail)
             }
+            CrashLog.crash()?.let { report ->
+                item {
+                    InfoRow(
+                        "Last crash: ${report.lineSequence().firstOrNull()?.substringBefore(" ·") ?: ""}",
+                        "Open Settings in the phone remote to copy the full report.",
+                    )
+                }
+            }
             item { Section("Account") }
             item {
                 val a = app.prefs.account
@@ -158,7 +205,7 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             }
             item {
                 SettingRow("Sign out", "Removes the login and the downloaded library from this TV") {
-                    scope.launch { app.signOut() }
+                    scope.launchSafe { app.signOut() }
                 }
             }
             item {
@@ -223,6 +270,16 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             },
             onDismiss = { picker = null },
             message = "Some providers only allow certain apps. If streams refuse to play, try another one.",
+        )
+        SettingsPicker.PermissionHelp -> SidePanel(
+            title = "Allow Couch to open itself",
+            options = listOf(Opt(0, "OK")),
+            isSelected = { false },
+            onSelect = { picker = null },
+            onDismiss = { picker = null },
+            message = "This TV didn't open the permission screen. Look for it under Settings > Apps > Special app access > " +
+                "Display over other apps, and switch Couch on. If your TV doesn't have that screen, it can be granted once from a " +
+                "computer with: adb shell appops set app.couch.tv SYSTEM_ALERT_WINDOW allow",
         )
         null -> Unit
     }

@@ -45,25 +45,43 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
-    var d by remember { mutableStateOf<MovieDetails?>(null) }
+    // Show the last copy right away when coming back, then refresh it.
+    var d by remember { mutableStateOf(nav.details[id] as? MovieDetails) }
+    val hadCache = remember { d != null }
     var failed by remember { mutableStateOf(false) }
-    var version by remember { mutableStateOf<String?>(null) }
+    var version by remember { mutableStateOf(d?.versions?.firstOrNull()?.id) }
+    val lastSimilar = remember { nav.focusMemory["movie-$id"] }
+    val similarFocus = remember { FocusRequester() }
     var fav by remember { mutableStateOf(false) }
+    var planned by remember { mutableStateOf(d?.planned == true) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val playFocus = remember { FocusRequester() }
 
+    suspend fun focusStart() {
+        if (lastSimilar != null && d?.similar?.any { it.id == lastSimilar } == true) similarFocus.tryFocus(150) else playFocus.tryFocus(120)
+    }
+
     LaunchedEffect(id) {
+        if (hadCache) {
+            fav = d?.favorite == true
+            planned = d?.planned == true
+            focusStart()
+        }
         val r = try {
             app.repo.movieDetails(id)
         } catch (e: Exception) {
             null
         }
-        if (r == null) failed = true
-        d = r
-        fav = r?.favorite == true
-        if (version == null) version = r?.versions?.firstOrNull()?.id
-        playFocus.tryFocus(120)
+        if (r == null && d == null) failed = true
+        if (r != null) {
+            d = r
+            nav.details[id] = r
+            fav = r.favorite
+            planned = r.planned
+            if (version == null) version = r.versions.firstOrNull()?.id
+        }
+        if (!hadCache) focusStart()
     }
 
     val details = d
@@ -79,13 +97,15 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
     val canResume = progress != null && !progress.finished && progress.positionMs > 30_000
 
     fun play(fromStart: Boolean) {
-        scope.launch { app.repo.moviePlay(item.id, fromStart, version)?.let { nav.play(it) } }
+        nav.focusMemory.remove("movie-$id") // come back to the Play button, not a poster below
+        scope.launchSafe { app.repo.moviePlay(item.id, fromStart, version)?.let { nav.play(it) } }
     }
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(backdrop)
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = nav.list("movie-$id"),
             contentPadding = PaddingValues(top = 70.dp, bottom = 40.dp),
         ) {
             item {
@@ -122,8 +142,11 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     } else {
                         ActionButton("▶  Play", Modifier.focusRequester(playFocus), primary = true) { play(true) }
                     }
+                    ActionButton(if (planned) "✓  Plan to Watch" else "+  Plan to Watch") {
+                        scope.launchSafe { planned = app.repo.togglePlanned(item.id) }
+                    }
                     ActionButton(if (fav) "✓  My List" else "+  My List") {
-                        scope.launch { fav = app.repo.toggleFavorite(item.id) }
+                        scope.launchSafe { fav = app.repo.toggleFavorite(item.id) }
                     }
                     val trailer = info?.trailer
                     if (!trailer.isNullOrBlank()) {
@@ -167,9 +190,9 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     ContentRow(
                         row = DataRow("similar", "More like this", details.similar.map { app.repo.cardOf(it) }),
                         state = nav.list("similar-$id"),
-                        restoreId = null,
-                        restoreRequester = remember { FocusRequester() },
-                        onFocus = {},
+                        restoreId = lastSimilar,
+                        restoreRequester = similarFocus,
+                        onFocus = { c -> nav.focusMemory["movie-$id"] = c.id },
                         onClick = { c -> nav.open(c.id) },
                     )
                 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import app.couch.tv.data.Account
 import app.couch.tv.data.CatalogSync
 import app.couch.tv.data.CouchDb
+import app.couch.tv.data.Discover
 import app.couch.tv.data.Creds
 import app.couch.tv.data.MetaService
 import app.couch.tv.data.PlayRequest
@@ -18,6 +19,7 @@ import app.couch.tv.remote.RemoteCommand
 import app.couch.tv.remote.RemoteServer
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,8 +44,11 @@ class CouchApp : Application(), ImageLoaderFactory {
         private set
     lateinit var subs: SubtitleService
         private set
+    lateinit var discover: Discover
+        private set
 
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Background work: a failure gets written to the problem report instead of closing the app.
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> CrashLog.note(e) })
     val bus = RemoteBus()
     val nowPlaying = MutableStateFlow<NowPlaying?>(null)
 
@@ -55,6 +60,7 @@ class CouchApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         prefs = Prefs(this)
         http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -76,10 +82,14 @@ class CouchApp : Application(), ImageLoaderFactory {
         sync = CatalogSync(this)
         meta = MetaService(this)
         subs = SubtitleService(this)
+        discover = Discover(this)
         startServer()
+        AutoStart.sync(this)
 
         val stale = System.currentTimeMillis() - prefs.lastSync > 20L * 3600_000
-        if (prefs.config.value.isConfigured && stale) sync.start()
+        // A new version of the title parser re-reads the library once, so new merging rules apply.
+        val outdated = prefs.catalogVersion < CatalogSync.CATALOG_VERSION
+        if (prefs.config.value.isConfigured && (stale || outdated)) sync.start()
     }
 
     private fun startServer() {

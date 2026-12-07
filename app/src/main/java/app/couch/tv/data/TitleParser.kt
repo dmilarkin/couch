@@ -97,6 +97,20 @@ object TitleParser {
         "DV", "DOLBY", "3D", "IMAX", "VO", "VOST", "STFR", "CAM", "TS", "WEB", "DTS",
     )
 
+    /**
+     * Tags for where a copy came from (Netflix, Amazon, Sky Cinema...). Providers put them in front of
+     * titles ("NF - Dune", "|AMZN| The Boys"), which stops copies of the same title from merging.
+     */
+    private val SOURCE_TAGS = setOf(
+        "NF", "NFLX", "NETFLIX", "AMZ", "AMZN", "AMAZON", "PRIME", "APV", "DSNP", "DSNY", "DIS", "DISNEY",
+        "HBO", "HMAX", "MAX", "ATV", "ATVP", "APPLE", "APTV", "PCOK", "PEACOCK", "HULU", "PMTP", "PARAMOUNT",
+        "SKY", "SC", "SKYC", "SHO", "SHOWTIME", "STARZ", "STZ", "CRAV", "CRAVE", "MUBI", "TUBI", "PLEX",
+        "ROKU", "VIX", "VIKI", "CR", "CRUNCHYROLL", "FUNI", "HIDI", "HIDIVE", "YT", "YTB", "BBC", "ITV",
+        "ITVX", "CH4", "NOW", "RTL", "CANAL", "CNLP", "MGM", "AMC", "AMCP", "BRITBOX", "BBOX", "ZEE5",
+        "HOTSTAR", "JIO", "SONYLIV", "IQIYI", "WETV", "OSN", "SHAHID", "STAN", "BINGE", "CC", "DCU",
+        "CRITERION", "ARROW", "SHUDDER", "SHDR", "ACORN", "PBS", "NATGEO", "DISC", "DSCP", "VUDU",
+    )
+
     private val GENRES: List<Pair<String, List<String>>> = listOf(
         "Action" to listOf("ACTION"),
         "Adventure" to listOf("ADVENTURE", "AVENTURE", "AVENTURA"),
@@ -145,7 +159,21 @@ object TitleParser {
     fun normalize(s: String): String =
         stripAccents(s).lowercase().replace("&", " and ").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
-    fun parse(raw: String, catLang: String? = null): Parsed {
+    /** The tag(s) in front of a name, e.g. "NF - Dune" gives [NF]. Used to spot a provider's own tags. */
+    fun prefixTokens(raw: String): List<String> {
+        val out = ArrayList<String>(2)
+        var s = raw.trim()
+        for (i in 0 until 2) {
+            val m = PREFIX.find(s) ?: break
+            val tok = m.groupValues[1]
+            if (tok != tok.uppercase() || tok.any { it.isLowerCase() }) break
+            out += tok
+            s = s.substring(m.range.last + 1)
+        }
+        return out
+    }
+
+    fun parse(raw: String, catLang: String? = null, extraTags: Set<String> = emptySet()): Parsed {
         var s = raw.replace('_', ' ').trim()
         var lang: String? = null
         var quality: String? = null
@@ -167,6 +195,7 @@ object TitleParser {
                     s = s.substring(end)
                 }
                 JUNK.contains(up) -> s = s.substring(end)
+                tok == up && (SOURCE_TAGS.contains(up) || extraTags.contains(up)) -> s = s.substring(end)
                 else -> break
             }
         }
@@ -190,7 +219,8 @@ object TitleParser {
                     if (lang == null) lang = CODES[up]
                     ""
                 }
-                parts.isNotEmpty() && parts.all { JUNK.contains(it) || QUALITY.containsKey(it) || CODES.containsKey(it) } -> {
+                inner == inner.uppercase() && (SOURCE_TAGS.contains(up) || extraTags.contains(up)) -> ""
+                parts.isNotEmpty() && parts.all { JUNK.contains(it) || QUALITY.containsKey(it) || CODES.containsKey(it) || SOURCE_TAGS.contains(it) } -> {
                     if (quality == null) quality = parts.firstNotNullOfOrNull { QUALITY[it] }
                     ""
                 }
@@ -217,6 +247,7 @@ object TitleParser {
                     s = s.substring(0, m.range.first)
                 }
                 TAIL_JUNK.contains(up) -> s = s.substring(0, m.range.first)
+                m.groupValues[1] == up && (SOURCE_TAGS.contains(up) || extraTags.contains(up)) -> s = s.substring(0, m.range.first)
                 else -> break
             }
         }
@@ -245,6 +276,12 @@ object TitleParser {
     fun genres(text: String?): List<String> {
         if (text.isNullOrBlank()) return emptyList()
         return tokens(text).mapNotNull { GENRE_LOOKUP[it] }.distinct()
+    }
+
+    /** True for tags we'd treat as a language, quality or junk anyway (so they're not "provider tags"). */
+    fun isKnownTag(tok: String): Boolean {
+        val up = tok.uppercase()
+        return CODES.containsKey(up) || QUALITY.containsKey(up) || JUNK.contains(up) || SOURCE_TAGS.contains(up)
     }
 
     fun isAdult(name: String): Boolean {

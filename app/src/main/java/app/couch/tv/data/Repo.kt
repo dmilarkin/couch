@@ -48,7 +48,7 @@ class Repo(private val app: CouchApp) {
      * so fetch a few extra rows in order and drop duplicate versions here instead.
      */
     suspend fun shelf(f: Filter, n: Int = 30): List<Item> =
-        if (f.kind != "movie") browseRaw(f, 0, n, grouped = false)
+        if (f.kind == "live") browseRaw(f, 0, n, grouped = false)
         else browseRaw(f, 0, n * 3, grouped = false).distinctBy { it.groupKey }.take(n)
 
     private suspend fun browseRaw(f: Filter, offset: Int, limit: Int, grouped: Boolean): List<Item> = withContext(Dispatchers.IO) {
@@ -71,7 +71,7 @@ class Repo(private val app: CouchApp) {
             where += "genre LIKE ?"
             args += "%,$it,%"
         }
-        val group = if (grouped && f.kind == "movie") " GROUP BY groupKey" else ""
+        val group = if (grouped && f.kind != "live") " GROUP BY groupKey" else ""
         val order = when {
             f.kind == "live" -> "num ASC, title COLLATE NOCASE ASC"
             f.sort == Sort.Recent -> "added DESC"
@@ -103,7 +103,7 @@ class Repo(private val app: CouchApp) {
             val args = mutableListOf<Any>(kind)
             toks.forEach { args += "%$it%" }
             args += "$norm%"
-            val group = if (kind == "movie") " GROUP BY groupKey" else ""
+            val group = if (kind != "live") " GROUP BY groupKey" else ""
             val sql = "SELECT * FROM items WHERE kind = ? AND hidden = 0 AND " +
                 toks.joinToString(" AND ") { "search LIKE ?" } +
                 "$group ORDER BY CASE WHEN search LIKE ? THEN 0 ELSE 1 END, rating DESC, added DESC LIMIT $limit"
@@ -118,6 +118,8 @@ class Repo(private val app: CouchApp) {
         val rows = mutableListOf<Row>()
         val cw = continueWatching()
         if (cw.isNotEmpty()) rows += Row("cw", "Continue Watching", cw, wide = true)
+        val planned = plannedItems()
+        if (planned.isNotEmpty()) rows += Row("plan", "Plan to Watch", planned.map(::cardOf))
         val favs = favoriteItems()
         if (favs.isNotEmpty()) rows += Row("fav", "My List", favs.map(::cardOf))
 
@@ -259,7 +261,7 @@ class Repo(private val app: CouchApp) {
 
     suspend fun movieDetails(id: String): MovieDetails? = withContext(Dispatchers.IO) {
         val item = items.get(id) ?: return@withContext null
-        val versions = sortVersions(items.versions(item.groupKey)).ifEmpty { listOf(item) }
+        val versions = sortVersions(items.versions("movie", item.groupKey)).ifEmpty { listOf(item) }
         val info = try {
             vodInfo(item.streamId)
         } catch (e: Exception) {
@@ -281,6 +283,7 @@ class Repo(private val app: CouchApp) {
             meta = meta,
             progress = app.db.progress().get("mg:${item.groupKey}"),
             favorite = app.db.favorites().get(item.id) != null,
+            planned = app.db.watchlist().get(item.id) != null,
             similar = similar,
         )
     }
@@ -294,7 +297,16 @@ class Repo(private val app: CouchApp) {
             null
         }
         val progress = app.db.progress().allFor(item.id).filter { it.episodeId != null }.associateBy { it.episodeId!! }
-        SeriesDetails(item, info, meta, progress, resumeTarget(info, progress), app.db.favorites().get(item.id) != null)
+        SeriesDetails(
+            item = item,
+            info = info,
+            meta = meta,
+            progress = progress,
+            resume = resumeTarget(info, progress),
+            favorite = app.db.favorites().get(item.id) != null,
+            planned = app.db.watchlist().get(item.id) != null,
+            versions = sortVersions(items.versions("series", item.groupKey)),
+        )
     }
 
     private fun epLabel(e: EpisodeInfo) = "S${e.season} E${e.number}"
@@ -322,7 +334,7 @@ class Repo(private val app: CouchApp) {
         withContext(Dispatchers.IO) {
             val x = xtream() ?: return@withContext null
             val base = items.get(itemId) ?: return@withContext null
-            val versions = sortVersions(items.versions(base.groupKey)).ifEmpty { listOf(base) }
+            val versions = sortVersions(items.versions("movie", base.groupKey)).ifEmpty { listOf(base) }
             val chosen = versions.firstOrNull { it.id == versionId } ?: versions.first()
             val key = "mg:${base.groupKey}"
             val prog = app.db.progress().get(key)
@@ -435,6 +447,11 @@ class Repo(private val app: CouchApp) {
                 upNext = false,
             ),
         )
+        if (finished && req.kind == "movie") {
+            val watched = app.db.items().get(req.itemId)
+            val ids = listOf(req.itemId) + (watched?.let { w -> items.versions("movie", w.groupKey).map { it.id } } ?: emptyList())
+            ids.forEach { app.db.watchlist().remove(it) }
+        }
         if (finished && req.kind == "episode") {
             val next = req.queue.firstOrNull() ?: return@withContext
             val nextKey = next.progressKey ?: return@withContext
@@ -487,6 +504,26 @@ class Repo(private val app: CouchApp) {
 
     // ------------------------------------------------------------------ my list
 
+    // ------------------------------------------------------------------ plan to watch
+
+    suspend fun plannedItems(): List<Item> = withContext(Dispatchers.IO) {
+        val list = app.db.watchlist().all()
+        val byId = items.getAll(list.map { it.itemId }).associateBy { it.id }
+        list.mapNotNull { byId[it.itemId] }.filter { !it.hidden }
+    }
+
+    suspend fun isPlanned(id: String): Boolean = withContext(Dispatchers.IO) { app.db.watchlist().get(id) != null }
+
+    suspend fun togglePlanned(id: String): Boolean = withContext(Dispatchers.IO) {
+        if (app.db.watchlist().get(id) != null) {
+            app.db.watchlist().remove(id)
+            false
+        } else {
+            app.db.watchlist().add(Watchlist(id, System.currentTimeMillis()))
+            true
+        }
+    }
+
     suspend fun favoriteItems(): List<Item> = withContext(Dispatchers.IO) {
         val favs = app.db.favorites().all()
         val byId = items.getAll(favs.map { it.itemId }).associateBy { it.id }
@@ -525,5 +562,11 @@ class Repo(private val app: CouchApp) {
 
     companion object {
         const val FAV_CAT = "__fav"
+
+        /** Home order: your lists first (Continue Watching, Plan to Watch, My List), then Discover, then the rest. */
+        fun mergeHome(local: List<Row>, discover: List<Row>): List<Row> {
+            val mine = local.filter { it.key == "cw" || it.key == "plan" || it.key == "fav" }
+            return mine + discover + (local - mine.toSet())
+        }
     }
 }

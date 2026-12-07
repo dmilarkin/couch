@@ -40,14 +40,18 @@ private enum class Picker { Category, Language, Decade, Genre, Sort }
 /** Movies or Series tab: a poster grid with filters for category, language, decade, genre and sort order. */
 @Composable
 fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
+    val sync by app.sync.state.collectAsState()
     var filter by remember(kind) { mutableStateOf(nav.filters[kind] ?: Filter(kind)) }
     var options by remember(kind) { mutableStateOf<BrowseOptions?>(null) }
-    val list = remember(kind) { mutableStateListOf<Item>() }
+    // Start from what this tab showed last time, so returning from a title keeps your place.
+    val cached = nav.browseCache[kind]?.takeIf { it.filter == filter }
+    val list = remember(kind) { mutableStateListOf<Item>().apply { cached?.let { addAll(it.items) } } }
     var loading by remember(kind) { mutableStateOf(false) }
-    var endReached by remember(kind) { mutableStateOf(false) }
+    var endReached by remember(kind) { mutableStateOf(cached?.endReached == true) }
+    var loadedOnce by remember(kind) { mutableStateOf(cached != null) }
     var picker by remember(kind) { mutableStateOf<Picker?>(null) }
-    val gridState = nav.grid("grid-$kind")
-    val sync by app.sync.state.collectAsState()
+    // Each filter keeps its own scroll position.
+    val gridState = nav.grid("grid-$kind-${filter.hashCode()}")
 
     LaunchedEffect(kind, sync.finishedAt) { options = app.repo.browseOptions(kind) }
 
@@ -59,10 +63,15 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
         list.addAll(page.filter { seen.add(it.id) })
         if (page.size < 120) endReached = true
         loading = false
+        loadedOnce = true
+        nav.browseCache[kind] = Nav.BrowseCache(filter, list.toList(), endReached, sync.finishedAt)
     }
 
     LaunchedEffect(filter, sync.finishedAt) {
         nav.filters[kind] = filter
+        val c = nav.browseCache[kind]
+        // Coming back to the same list: keep it as it was.
+        if (c != null && c.filter == filter && c.syncAt == sync.finishedAt && list.isNotEmpty()) return@LaunchedEffect
         list.clear()
         endReached = false
         loading = false
@@ -98,7 +107,9 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
             Text(if (endReached) "${list.size} titles" else "", fontSize = 12.sp, color = Muted)
         }
 
-        if (list.isEmpty() && !loading) {
+        if (list.isEmpty() && !loadedOnce) {
+            Centered { Spinner() }
+        } else if (list.isEmpty() && !loading) {
             MessageBox("Nothing here", "Try another filter, or check the library filter in Settings.")
         } else {
             LazyVerticalGrid(

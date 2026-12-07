@@ -83,7 +83,12 @@ import app.couch.tv.data.Card
 import app.couch.tv.data.Row as ContentRowData
 import app.couch.tv.remote.NetUtil
 import coil.compose.AsyncImage
+import app.couch.tv.CrashLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- posters
 
@@ -585,6 +590,20 @@ fun formatRuntime(min: Int): String? = when {
 }
 
 fun ratingText(r: Double): String? = if (r > 0) "★ %.1f".format(r) else null
+
+/**
+ * Like launch, but if something fails (provider timeout, network drop) the error is noted in the
+ * problem report instead of closing the app.
+ */
+fun CoroutineScope.launchSafe(block: suspend CoroutineScope.() -> Unit): Job = launch {
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        CrashLog.note(e)
+    }
+}
 
 suspend fun FocusRequester.tryFocus(delayMs: Long = 60) {
     delay(delayMs)

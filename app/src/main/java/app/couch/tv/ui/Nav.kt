@@ -6,15 +6,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.couch.tv.data.Category
 import app.couch.tv.data.Filter
+import app.couch.tv.data.Item
 import app.couch.tv.data.PlayRequest
 import app.couch.tv.data.Row
+import app.couch.tv.data.SearchResult
 
 enum class Tab(val label: String) {
     Home("Home"),
     Movies("Movies"),
     Series("Series"),
     Live("Live TV"),
+    Discover("Discover"),
     Search("Search"),
     Settings("Settings"),
 }
@@ -51,6 +55,11 @@ class Nav {
         }
     }
 
+    /** Swap the current screen for another (e.g. another version of the same series). */
+    fun replaceTop(s: Screen) {
+        stack[stack.lastIndex] = s
+    }
+
     fun play(req: PlayRequest) {
         if (top is Screen.Player) stack[stack.lastIndex] = Screen.Player(req) else push(Screen.Player(req))
     }
@@ -63,6 +72,18 @@ class Nav {
     val filters = HashMap<String, Filter>()
     var liveCategory: String? = null
     var lastQuery: String = ""
+
+    /** What each Browse tab had loaded, so coming back from a title doesn't start over at the top. */
+    class BrowseCache(val filter: Filter, val items: List<Item>, val endReached: Boolean, val syncAt: Long)
+    val browseCache = HashMap<String, BrowseCache>()
+    var liveCats: List<Category>? = null
+    var liveChannels: Pair<String, List<Item>>? = null
+    var lastResults: Pair<String, SearchResult>? = null
+    /** Last loaded details page per title (MovieDetails or SeriesDetails), shown instantly on return. */
+    val details = HashMap<String, Any>()
+    val seasonMemory = HashMap<String, Int>()
+    var homeDiscover: List<Row>? = null
+    var discoverRows: List<Row>? = null
 
     fun list(key: String): LazyListState = listStates.getOrPut(key) { LazyListState() }
     fun grid(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }

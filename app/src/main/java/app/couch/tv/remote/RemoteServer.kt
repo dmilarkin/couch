@@ -1,11 +1,13 @@
 package app.couch.tv.remote
 
 import app.couch.tv.CouchApp
+import app.couch.tv.CrashLog
 import app.couch.tv.data.Card
 import app.couch.tv.data.Category
 import app.couch.tv.data.Creds
 import app.couch.tv.data.Filter
 import app.couch.tv.data.Item
+import app.couch.tv.data.Repo
 import app.couch.tv.data.Sort
 import app.couch.tv.data.Xtream
 import fi.iki.elonen.NanoHTTPD
@@ -56,11 +58,21 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/play" -> play(body)
             "/api/control" -> control(body)
             "/api/favorite" -> json(JSONObject().put("favorite", runBlocking { app.repo.toggleFavorite(body.optString("id")) }))
+            "/api/plan" -> json(JSONObject().put("planned", runBlocking { app.repo.togglePlanned(body.optString("id")) }))
+            "/api/discover" -> json(discover(q("id")))
             "/api/sync" -> {
                 app.sync.start()
                 json(JSONObject().put("ok", true))
             }
             "/api/filter" -> if (s.method == Method.POST) setFilter(body) else json(filter())
+            "/api/diagnostics" -> {
+                if (s.method == Method.POST) CrashLog.clear()
+                json(
+                    JSONObject()
+                        .put("crash", CrashLog.crash() ?: JSONObject.NULL)
+                        .put("error", CrashLog.lastError() ?: JSONObject.NULL),
+                )
+            }
             else -> json(JSONObject().put("error", "Not found"), Response.Status.NOT_FOUND)
         }
     }
@@ -166,7 +178,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("liveFormat", cfg.liveFormat)
                     .put("autoplayNext", cfg.autoplayNext)
                     .put("showAdult", cfg.showAdult)
-                    .put("filterChosen", cfg.filterChosen),
+                    .put("filterChosen", cfg.filterChosen)
+                    .put("discover", app.discover.enabled),
             )
             .put(
                 "nowPlaying",
@@ -228,7 +241,12 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
     }
 
     private fun home(): JSONObject = runBlocking {
-        val rows = app.repo.homeRows()
+        val discover = try {
+            app.discover.homeRows()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val rows = Repo.mergeHome(app.repo.homeRows(), discover)
         JSONObject().put(
             "rows",
             arr(rows.map { r -> JSONObject().put("key", r.key).put("title", r.title).put("wide", r.wide).put("cards", arr(r.cards.map(::cardJson))) }),
@@ -281,6 +299,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("runtimeMin", (d.info?.durationSecs ?: 0).let { if (it > 0) it / 60 else d.meta?.runtimeMin ?: 0 })
                     .put("meta", d.meta?.toJson() ?: JSONObject.NULL)
                     .put("favorite", d.favorite)
+                    .put("planned", d.planned)
                     .put(
                         "progress",
                         d.progress?.let { p ->
@@ -298,6 +317,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("genre", d.info.genre ?: JSONObject.NULL)
                     .put("meta", d.meta?.toJson() ?: JSONObject.NULL)
                     .put("favorite", d.favorite)
+                    .put("planned", d.planned)
+                    .put("versions", arr(d.versions.map { JSONObject().put("id", it.id).put("label", app.repo.versionLabel(it)) }))
                     .put(
                         "resume",
                         d.resume?.let { JSONObject().put("episodeId", it.episode.id).put("label", it.label).put("positionMs", it.positionMs) }
@@ -359,6 +380,28 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         if (app.nowPlaying.value == null) return json(err("Nothing is playing on the TV right now"))
         app.bus.send(RemoteCommand.Control(b.optString("cmd"), b.optDouble("value", 0.0)))
         return json(JSONObject().put("ok", true))
+    }
+
+    /** Without an id: the list of Discover rows. With an id: that row, matched to the library. */
+    private fun discover(id: String?): JSONObject = runBlocking {
+        if (id == null) {
+            JSONObject()
+                .put("enabled", app.discover.enabled)
+                .put("shelves", arr(app.discover.shelves.map { JSONObject().put("id", it.id).put("title", it.title) }))
+        } else {
+            val shelf = app.discover.shelf(id)
+            val row = shelf?.let {
+                try {
+                    app.discover.row(it)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            JSONObject().put(
+                "row",
+                if (row == null) JSONObject.NULL else JSONObject().put("key", row.key).put("title", row.title).put("cards", arr(row.cards.map(::cardJson))),
+            )
+        }
     }
 
     private fun filter(): JSONObject = runBlocking {

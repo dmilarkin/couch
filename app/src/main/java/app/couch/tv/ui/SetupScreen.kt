@@ -105,7 +105,7 @@ private fun ManualLogin(app: CouchApp, onBack: () -> Unit) {
         }
         busy = true
         error = null
-        scope.launch {
+        scope.launchSafe {
             try {
                 val acct = withContext(Dispatchers.IO) { Xtream(app.http, creds).login() }
                 app.signIn(creds, acct)

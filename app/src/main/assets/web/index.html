@@ -289,9 +289,10 @@ async function renderBrowse() {
   const my = renderToken;
   const k = browse.kind;
   view(`<h1>Browse</h1>
-    <div class="seg">${[["movie", "Movies"], ["series", "Series"], ["live", "Live TV"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="seg">${[["movie", "Movies"], ["series", "Series"], ["live", "Live"], ["discover", "Discover"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="filters" id="filters"></div><div id="grid"><div class="spinner"></div></div>`);
   $$(".seg button").forEach(b => b.onclick = () => { browse.kind = b.dataset.kind; Object.assign(browse, { cat: "", lang: "", decade: "", genre: "", sort: "Recent" }); render(); });
+  if (k === "discover") return renderDiscover();
   try {
     if (!browse.options[k]) browse.options[k] = await api("/api/options?kind=" + k);
     if (my !== renderToken) return;
@@ -312,6 +313,32 @@ async function renderBrowse() {
     await loadBrowse(true);
   } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
+// Discover: trending, studios, best-of lists, all matched to your library on the TV.
+async function renderDiscover() {
+  const my = renderToken;
+  $("#filters").innerHTML = "";
+  try {
+    const d = await api("/api/discover");
+    if (my !== renderToken) return;
+    if (!d.enabled) {
+      $("#grid").innerHTML = `<div class="empty">Discover needs a free TMDB API key.<br>Add it under Settings, then come back here.</div>`;
+      return;
+    }
+    $("#grid").innerHTML = `<div id="disc"></div><div class="spinner" id="discSpin"></div>`;
+    let shown = 0;
+    for (const s of d.shelves) {
+      let r;
+      try { r = await api("/api/discover?id=" + encodeURIComponent(s.id)); } catch (e) { continue; }
+      if (my !== renderToken) return;
+      if (!r.row) continue;
+      shown++;
+      $("#disc").insertAdjacentHTML("beforeend", `<h2>${esc(r.row.title)}</h2><div class="hscroll">${r.row.cards.map(c => cardHtml(c)).join("")}</div>`);
+    }
+    const sp = $("#discSpin"); if (sp) sp.remove();
+    if (!shown) $("#disc").innerHTML = `<div class="empty">None of the lists matched titles in your library yet.</div>`;
+  } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
 async function loadBrowse(reset) {
   const my = renderToken;
   if (reset) { browse.items = []; $("#grid").innerHTML = `<div class="spinner"></div>`; }
@@ -376,7 +403,8 @@ async function openItem(id) {
   const it = d.item;
   const hero = `<div class="hero" style="background-image:url('${esc(d.backdrop || it.poster || "")}')"></div>`;
   const meta = [it.year > 0 ? it.year : "", d.runtimeMin > 0 ? (d.runtimeMin >= 60 ? Math.floor(d.runtimeMin / 60) + "h " + (d.runtimeMin % 60) + "m" : d.runtimeMin + "m") : "", d.genre || it.genre || "", it.lang || "", it.quality || ""].filter(Boolean).join(" · ");
-  const fav = `<button class="btn small" id="fav">${d.favorite ? "✓ In My List" : "+ My List"}</button>`;
+  const fav = `<button class="btn small" id="plan">${d.planned ? "✓ Plan to Watch" : "+ Plan to Watch"}</button>` +
+    `<button class="btn small" id="fav">${d.favorite ? "✓ In My List" : "+ My List"}</button>`;
   let body = `${hero}<h1>${esc(it.title)}</h1><p>${esc(meta)}</p>${ratingChips(d)}<p style="color:#ddd">${esc(d.plot || "")}</p>${d.cast ? `<p class="small">${esc(d.cast)}</p>` : ""}`;
 
   if (it.kind === "movie") {
@@ -398,6 +426,7 @@ async function openItem(id) {
     if (resume) { const s = seasons.find(s => s.episodes.some(e => e.id === resume.episodeId)); if (s) cur = s.number; }
     body += `<div class="wrap">${resume ? `<button class="btn primary block" id="resumeS">▶ ${esc(resume.label)} on TV</button>` : ""}
       <div class="row" style="margin-top:12px">${fav}</div>
+      ${(d.versions || []).length > 1 ? `<label>Version</label><select id="seriesVer">${d.versions.map(v => `<option value="${esc(v.id)}" ${v.id === it.id ? "selected" : ""}>${esc(v.label)}</option>`).join("")}</select>` : ""}
       ${seasons.length > 1 ? `<label>Season</label><select id="season">${seasons.map(s => `<option value="${s.number}" ${s.number === cur ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : ""}
       </div><div id="eps" style="margin-top:8px"></div>`;
     sheet(body);
@@ -416,6 +445,12 @@ async function openItem(id) {
     if ($("#season")) $("#season").onchange = e => drawEps(e.target.value);
     if ($("#resumeS")) $("#resumeS").onclick = () => play({ id: it.id, episodeId: resume.episodeId });
   }
+  const pl = $("#plan");
+  if (pl) pl.onclick = async () => {
+    try { const r = await api("/api/plan", { id: it.id }); pl.textContent = r.planned ? "✓ Plan to Watch" : "+ Plan to Watch"; } catch (e) { toast(e.message); }
+  };
+  const vs = $("#seriesVer");
+  if (vs) vs.onchange = () => openItem(vs.value);
   const f = $("#fav");
   if (f) f.onclick = async () => {
     try { const r = await api("/api/favorite", { id: it.id }); f.textContent = r.favorite ? "✓ In My List" : "+ My List"; } catch (e) { toast(e.message); }
@@ -540,7 +575,19 @@ async function renderSettings() {
       <label>OpenSubtitles password</label><input id="osPass" type="password" placeholder="Leave empty to keep">
       <div style="height:14px"></div><button class="btn primary block" id="saveKeys">Save</button>
     </div>
+    <div id="diag"></div>
     <p class="small" style="margin-top:20px">This product uses the TMDB API but is not endorsed or certified by TMDB. Tip: Share › Add to Home Screen makes this feel like an app.</p>`;
+
+  // Problem reports: the last crash and the last error the app recovered from.
+  api("/api/diagnostics").then(dg => {
+    if (my !== renderToken || (!dg.crash && !dg.error)) return;
+    const box = (title, text) => text ? `<label>${title}</label><textarea readonly style="font:11px/1.35 ui-monospace,Menlo,monospace;min-height:150px" onfocus="this.select()">${esc(text)}</textarea>` : "";
+    $("#diag").innerHTML = `<h3>Problem report</h3><div class="list" style="padding:4px 14px 14px">
+      <p class="small" style="margin:8px 0 0">Tap a box, copy everything, and send it to whoever helps you fix Couch.</p>
+      ${box("Last crash", dg.crash)}${box("Last error Couch recovered from", dg.error)}
+      <div style="height:12px"></div><button class="btn small" id="clearDiag">Clear reports</button></div>`;
+    $("#clearDiag").onclick = async () => { try { await api("/api/diagnostics", {}); $("#diag").innerHTML = ""; toast("Cleared"); } catch (e) { toast(e.message); } };
+  }).catch(() => {});
 
   const save = async (body, msg) => { try { const r = await api("/api/settings", body); state = r.state; toast(msg || "Saved"); } catch (e) { toast(e.message); } };
   $("#changeLogin").onclick = () => renderSetup(true);

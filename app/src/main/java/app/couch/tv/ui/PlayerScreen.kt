@@ -50,6 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -128,6 +131,9 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     var subResults by remember { mutableStateOf<List<SubResult>?>(null) }
     var subMessage by remember { mutableStateOf<String?>(null) }
     var liveNow by remember { mutableStateOf<EpgEntry?>(null) }
+    // Live streams drop now and then (providers recycle connections). Reconnect quietly a few times first.
+    var liveFailures by remember { mutableIntStateOf(0) }
+    var reconnectTick by remember { mutableIntStateOf(0) }
 
     val rootFocus = remember { FocusRequester() }
     val mainFocus = remember { FocusRequester() }
@@ -188,12 +194,22 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         if (r.kind != "live" || r.channels.isEmpty()) return
         val idx = r.channels.indexOf(r.itemId).coerceAtLeast(0)
         val nextId = r.channels[(idx + dir + r.channels.size) % r.channels.size]
-        scope.launch {
+        scope.launchSafe {
             app.repo.livePlay(nextId, r.channels)?.let {
                 req = it
+                nav.focusMemory["live"] = it.itemId
                 showControls()
             }
         }
+    }
+
+    /** For live TV: schedule a quiet reconnect. Returns false once it has failed too many times in a row. */
+    fun reconnectLive(): Boolean {
+        if (req.kind != "live" || liveFailures >= 8) return false
+        liveFailures++
+        reconnectTick++
+        toast = "Reconnecting…"
+        return true
     }
 
     fun switchSource(id: String) {
@@ -208,7 +224,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     fun addOnlineSub(r: SubResult) {
         panel = null
         toast = "Downloading subtitles…"
-        scope.launch {
+        scope.launchSafe {
             try {
                 val f = app.subs.download(r.fileId)
                 val conf = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
@@ -329,6 +345,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
                     error = null
+                    liveFailures = 0
                     if (player.duration > 0) duration = player.duration
                 }
                 if (state == Player.STATE_ENDED) ended = true
@@ -352,6 +369,8 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                     player.prepare()
                     return
                 }
+                val decoderProblem = e.errorCode / 1000 == 4
+                if (!decoderProblem && reconnectLive()) return
                 error = friendlyError(e)
             }
         }
@@ -426,7 +445,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         if (!ended) return@LaunchedEffect
         val r = req
         if (r.kind == "live") {
-            error = "The channel stopped streaming."
+            if (!reconnectLive()) error = "The channel stopped streaming."
             return@LaunchedEffect
         }
         app.repo.saveProgress(r, duration, duration)
@@ -456,6 +475,36 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
             controls -> mainFocus.tryFocus(60)
             else -> rootFocus.tryFocus(30)
         }
+    }
+
+    LaunchedEffect(reconnectTick) {
+        if (reconnectTick == 0) return@LaunchedEffect
+        delay((liveFailures * 1_000L).coerceAtMost(5_000L))
+        load(currentUrl, 0L, sideSubs)
+    }
+
+    // Stop live TV (and pause everything else) when you leave Couch, then pick it back up when you return.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, player) {
+        var stoppedByUs = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    stoppedByUs = true
+                    if (req.kind == "live") player.stop() else player.pause()
+                }
+                Lifecycle.Event.ON_START -> if (stoppedByUs) {
+                    stoppedByUs = false
+                    if (req.kind == "live") {
+                        player.prepare()
+                        player.play()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(toast) {
@@ -890,8 +939,12 @@ private fun buildPlayer(ctx: Context, app: CouchApp): ExoPlayer {
     val renderers = DefaultRenderersFactory(ctx)
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         .setEnableDecoderFallback(true)
+    // Keep the buffer modest. A 60-second buffer of a high-bitrate live channel can take well over
+    // 100 MB of memory, which is enough to crash the app on many TVs.
     val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(20_000, 60_000, 2_000, 4_000)
+        .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
+        .setTargetBufferBytes(48 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(false)
         .build()
     return ExoPlayer.Builder(ctx, renderers)
         .setMediaSourceFactory(DefaultMediaSourceFactory(data, extractors))

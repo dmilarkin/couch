@@ -70,6 +70,7 @@ data class MovieDetails(
     val progress: Progress?,
     val favorite: Boolean,
     val similar: List<Item>,
+    val planned: Boolean = false,
 )
 
 data class ResumeTarget(val episode: EpisodeInfo, val positionMs: Long, val label: String)
@@ -81,6 +82,9 @@ data class SeriesDetails(
     val progress: Map<String, Progress>,
     val resume: ResumeTarget?,
     val favorite: Boolean,
+    val planned: Boolean = false,
+    /** Other copies of this series from the provider (another language, a Netflix-tagged copy...). */
+    val versions: List<Item> = emptyList(),
 )
 
 data class SearchResult(val movies: List<Item>, val series: List<Item>, val live: List<Item>) {

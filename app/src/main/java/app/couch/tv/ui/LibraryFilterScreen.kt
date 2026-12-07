@@ -60,7 +60,7 @@ fun LibraryFilterScreen(app: CouchApp, nav: Nav) {
             return
         }
         saving = true
-        scope.launch {
+        scope.launchSafe {
             app.repo.setFilter(hiddenLangs, hiddenCats)
             nav.homeRows = null
             nav.filters.clear()

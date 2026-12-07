@@ -12,6 +12,8 @@ import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteQuery
 
 /** One movie, series or live channel from the provider. id looks like "movie:123". */
@@ -50,6 +52,8 @@ data class Item(
 )
 
 data class CatCount(val categoryId: String, val n: Int)
+data class ItemKey(val id: String, val search: String, val year: Int)
+data class MatchKey(val id: String, val search: String, val year: Int, val tmdbId: String?, val groupKey: String)
 data class LangCount(val lang: String?, val n: Int)
 
 @Entity(tableName = "categories", primaryKeys = ["kind", "id"])
@@ -84,6 +88,10 @@ data class Progress(
 @Entity(tableName = "favorites")
 data class Favorite(@PrimaryKey val itemId: String, val addedAt: Long)
 
+/** "Plan to Watch". Separate from My List; movies leave it once watched. */
+@Entity(tableName = "watchlist")
+data class Watchlist(@PrimaryKey val itemId: String, val addedAt: Long)
+
 @Entity(tableName = "cache")
 data class CacheEntry(@PrimaryKey val id: String, val json: String, val savedAt: Long)
 
@@ -104,8 +112,14 @@ interface ItemDao {
     @Query("SELECT * FROM items WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<Item>
 
-    @Query("SELECT * FROM items WHERE kind = 'movie' AND groupKey = :groupKey AND hidden = 0")
-    suspend fun versions(groupKey: String): List<Item>
+    @Query("SELECT * FROM items WHERE kind = :kind AND groupKey = :groupKey AND hidden = 0")
+    suspend fun versions(kind: String, groupKey: String): List<Item>
+
+    @Query("SELECT id, search, year FROM items WHERE kind = :kind")
+    suspend fun keys(kind: String): List<ItemKey>
+
+    @Query("SELECT id, search, year, tmdbId, groupKey FROM items WHERE kind = :kind AND hidden = 0")
+    suspend fun matchKeys(kind: String): List<MatchKey>
 
     @Query("SELECT lang FROM items WHERE kind = :kind AND hidden = 0 AND lang IS NOT NULL GROUP BY lang ORDER BY COUNT(*) DESC")
     suspend fun langs(kind: String): List<String>
@@ -184,6 +198,21 @@ interface FavoriteDao {
 }
 
 @Dao
+interface WatchlistDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun add(w: Watchlist)
+
+    @Query("DELETE FROM watchlist WHERE itemId = :itemId")
+    suspend fun remove(itemId: String)
+
+    @Query("SELECT * FROM watchlist WHERE itemId = :itemId")
+    suspend fun get(itemId: String): Watchlist?
+
+    @Query("SELECT * FROM watchlist ORDER BY addedAt DESC")
+    suspend fun all(): List<Watchlist>
+}
+
+@Dao
 interface CacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(e: CacheEntry)
@@ -196,8 +225,8 @@ interface CacheDao {
 }
 
 @Database(
-    entities = [Item::class, Category::class, Progress::class, Favorite::class, CacheEntry::class],
-    version = 1,
+    entities = [Item::class, Category::class, Progress::class, Favorite::class, Watchlist::class, CacheEntry::class],
+    version = 2,
     exportSchema = false,
 )
 abstract class CouchDb : RoomDatabase() {
@@ -206,10 +235,19 @@ abstract class CouchDb : RoomDatabase() {
     abstract fun progress(): ProgressDao
     abstract fun favorites(): FavoriteDao
     abstract fun cache(): CacheDao
+    abstract fun watchlist(): WatchlistDao
 
     companion object {
+        /** Version 2 adds Plan to Watch. Upgrading this way keeps watch history, lists and settings. */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `watchlist` (`itemId` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`itemId`))")
+            }
+        }
+
         fun create(ctx: Context): CouchDb =
             Room.databaseBuilder(ctx, CouchDb::class.java, "couch.db")
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration()
                 .build()
     }

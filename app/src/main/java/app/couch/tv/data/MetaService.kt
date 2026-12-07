@@ -156,6 +156,49 @@ class MetaService(private val app: CouchApp) {
         return null
     }
 
+    /** Any TMDB endpoint, e.g. tmdb("trending/movie/week"). Null without a key or on failure. */
+    fun tmdb(path: String, params: Map<String, String> = emptyMap()): JSONObject? {
+        val key = app.prefs.config.value.tmdbKey.trim()
+        if (key.isEmpty()) return null
+        return get(key, "https://api.themoviedb.org/3/$path", params)
+    }
+
+    /**
+     * Rotten Tomatoes score ("94%") for a title, looked up through OMDb by name and year.
+     * Cached for a month; null when unknown or without an OMDb key.
+     */
+    suspend fun rottenTomatoes(title: String, year: Int, series: Boolean): String? = withContext(Dispatchers.IO) {
+        val key = app.prefs.config.value.omdbKey.trim()
+        if (key.isEmpty()) return@withContext null
+        val cacheId = "rt:${TitleParser.normalize(title)}|$year"
+        app.db.cache().get(cacheId)?.let { c ->
+            if (System.currentTimeMillis() - c.savedAt < 30L * 24 * 3600_000) return@withContext c.json.ifBlank { null }
+        }
+        if (!app.prefs.takeOmdbBudget()) return@withContext null
+        val score = try {
+            val b = "https://www.omdbapi.com/".toHttpUrl().newBuilder()
+                .addQueryParameter("t", title)
+                .addQueryParameter("type", if (series) "series" else "movie")
+                .addQueryParameter("apikey", key)
+            if (year > 0) b.addQueryParameter("y", year.toString())
+            val o = app.http.newCall(Request.Builder().url(b.build()).build()).execute().use { r ->
+                if (r.isSuccessful) JSONObject(r.body?.string() ?: "{}") else null
+            }
+            var rt: String? = null
+            o?.optJSONArray("Ratings")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    if (r.optString("Source") == "Rotten Tomatoes") rt = r.str("Value")
+                }
+            }
+            rt
+        } catch (e: Exception) {
+            return@withContext null
+        }
+        app.db.cache().put(CacheEntry(cacheId, score ?: "", System.currentTimeMillis()))
+        score
+    }
+
     private fun get(key: String, url: String, params: Map<String, String>): JSONObject? = try {
         val b = url.toHttpUrl().newBuilder()
         params.forEach { (k, v) -> b.addQueryParameter(k, v) }

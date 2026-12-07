@@ -54,25 +54,45 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
-    var d by remember { mutableStateOf<SeriesDetails?>(null) }
+    // Show the last copy right away when coming back (e.g. from the player), then refresh it.
+    var d by remember { mutableStateOf(nav.details[id] as? SeriesDetails) }
+    val hadCache = remember { d != null }
+    val lastEp = remember { nav.focusMemory["series-$id"] }
+    val epFocus = remember { FocusRequester() }
     var error by remember { mutableStateOf<String?>(null) }
-    var season by remember { mutableIntStateOf(-1) }
+    var season by remember { mutableIntStateOf(nav.seasonMemory[id] ?: -1) }
     var fav by remember { mutableStateOf(false) }
+    var planned by remember { mutableStateOf(d?.planned == true) }
     var focusedEp by remember { mutableStateOf<EpisodeInfo?>(null) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val playFocus = remember { FocusRequester() }
 
+    // Back on this page: focus the episode you came from, otherwise the Play button.
+    suspend fun focusStart() {
+        val inSeason = d?.info?.seasons?.firstOrNull { it.number == season }?.episodes?.any { it.id == lastEp } == true
+        if (lastEp != null && inSeason) epFocus.tryFocus(150) else playFocus.tryFocus(120)
+    }
+
+    LaunchedEffect(season) { if (season >= 0) nav.seasonMemory[id] = season }
+
     LaunchedEffect(id) {
+        if (hadCache) {
+            fav = d?.favorite == true
+            planned = d?.planned == true
+            focusStart()
+        }
         try {
             val r = app.repo.seriesDetails(id)
             if (r == null) {
                 error = "This series isn't in your library anymore."
             } else {
                 d = r
+                nav.details[id] = r
                 fav = r.favorite
+                planned = r.planned
                 if (season < 0) season = r.resume?.episode?.season ?: r.info.seasons.firstOrNull { it.number > 0 }?.number ?: r.info.seasons.firstOrNull()?.number ?: 1
-                playFocus.tryFocus(120)
+                if (!hadCache) focusStart()
             }
         } catch (e: Exception) {
             error = e.message ?: "Couldn't load episodes"
@@ -92,12 +112,12 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
     val current = seasons.firstOrNull { it.number == season } ?: seasons.firstOrNull()
 
     fun playEpisode(ep: EpisodeInfo, resume: Boolean = true) {
-        scope.launch { app.repo.episodePlay(item.id, ep.id, resume)?.let { nav.play(it) } }
+        scope.launchSafe { app.repo.episodePlay(item.id, ep.id, resume)?.let { nav.play(it) } }
     }
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(meta?.backdrop ?: info.backdrop ?: item.backdrop ?: info.poster ?: item.poster)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 64.dp, bottom = 40.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = nav.list("series-$id"), contentPadding = PaddingValues(top = 64.dp, bottom = 40.dp)) {
             item {
                 Column(Modifier.padding(horizontal = ScreenPad).width(620.dp)) {
                     Text(item.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp)
@@ -123,13 +143,33 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     val r = details.resume
                     if (r != null) {
                         val label = if (r.positionMs > 0) "▶  ${r.label} · ${formatTime(r.positionMs)}" else "▶  ${r.label}"
-                        ActionButton(label, Modifier.focusRequester(playFocus), primary = true) { playEpisode(r.episode, true) }
+                        ActionButton(label, Modifier.focusRequester(playFocus), primary = true) {
+                            nav.focusMemory.remove("series-$id") // come back to this button
+                            playEpisode(r.episode, true)
+                        }
+                    }
+                    ActionButton(if (planned) "✓  Plan to Watch" else "+  Plan to Watch") {
+                        scope.launchSafe { planned = app.repo.togglePlanned(item.id) }
                     }
                     ActionButton(if (fav) "✓  My List" else "+  My List") {
-                        scope.launch { fav = app.repo.toggleFavorite(item.id) }
+                        scope.launchSafe { fav = app.repo.toggleFavorite(item.id) }
                     }
                     val trailer = info.trailer
                     if (!trailer.isNullOrBlank()) ActionButton("Trailer") { openTrailer(ctx, trailer) }
+                }
+            }
+            if (details.versions.size > 1) {
+                item {
+                    Column(Modifier.padding(start = ScreenPad, top = 20.dp)) {
+                        Text("Version", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(details.versions, key = { it.id }) { v ->
+                                ActionButton(app.repo.versionLabel(v), small = true, selected = v.id == item.id) {
+                                    if (v.id != item.id) nav.replaceTop(Screen.Show(v.id))
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (seasons.size > 1) {
@@ -152,10 +192,13 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
             }
             if (current != null) {
                 item {
-                    val epState = rememberLazyListState()
+                    val epState = nav.list("eps-$id-${current.number}")
                     LaunchedEffect(current.number) {
-                        val idx = current.episodes.indexOfFirst { it.id == details.resume?.episode?.id }
-                        if (idx > 0) epState.scrollToItem(idx)
+                        // First visit: start the row at the episode you're up to.
+                        if (lastEp == null && epState.firstVisibleItemIndex == 0) {
+                            val idx = current.episodes.indexOfFirst { it.id == details.resume?.episode?.id }
+                            if (idx > 0) epState.scrollToItem(idx)
+                        }
                     }
                     LazyRow(
                         state = epState,
@@ -164,7 +207,15 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(current.episodes) { ep ->
-                            EpisodeCard(ep, details.progress[ep.id], onFocus = { focusedEp = ep }) { playEpisode(ep) }
+                            EpisodeCard(
+                                ep,
+                                details.progress[ep.id],
+                                modifier = if (ep.id == lastEp) Modifier.focusRequester(epFocus) else Modifier,
+                                onFocus = {
+                                    focusedEp = ep
+                                    nav.focusMemory["series-$id"] = ep.id
+                                },
+                            ) { playEpisode(ep) }
                         }
                     }
                 }
@@ -174,13 +225,13 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
 }
 
 @Composable
-private fun EpisodeCard(ep: EpisodeInfo, progress: Progress?, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun EpisodeCard(ep: EpisodeInfo, progress: Progress?, modifier: Modifier = Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Column(Modifier.width(236.dp)) {
         Surface(
             onClick = onClick,
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .onFocusChanged {

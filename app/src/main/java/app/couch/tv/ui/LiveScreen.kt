@@ -27,6 +27,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -52,10 +54,13 @@ import java.util.Locale
 /** Live TV: categories on the left, channels in the middle, what's on now and next on the right. */
 @Composable
 fun LiveScreen(app: CouchApp, nav: Nav) {
-    var cats by remember { mutableStateOf<List<Category>>(emptyList()) }
+    var cats by remember { mutableStateOf(nav.liveCats ?: emptyList()) }
+    var loaded by remember { mutableStateOf(nav.liveCats != null) }
     var selectedCat by remember { mutableStateOf(nav.liveCategory) }
     var pendingCat by remember { mutableStateOf(nav.liveCategory) }
-    var channels by remember { mutableStateOf<List<Item>>(emptyList()) }
+    var channels by remember { mutableStateOf(nav.liveChannels?.takeIf { it.first == nav.liveCategory }?.second ?: emptyList()) }
+    val lastChannel = remember { nav.focusMemory["live"] }
+    val channelFocus = remember { FocusRequester() }
     var focusedCh by remember { mutableStateOf<Item?>(null) }
     var epg by remember { mutableStateOf<List<EpgEntry>>(emptyList()) }
     var favNote by remember { mutableStateOf<String?>(null) }
@@ -64,6 +69,8 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
 
     LaunchedEffect(sync.finishedAt) {
         cats = app.repo.liveCategories()
+        nav.liveCats = cats
+        loaded = true
         if (selectedCat == null || cats.none { it.id == selectedCat }) {
             selectedCat = cats.firstOrNull()?.id
             pendingCat = selectedCat
@@ -76,7 +83,13 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
     LaunchedEffect(selectedCat, sync.finishedAt) {
         val c = selectedCat ?: return@LaunchedEffect
         nav.liveCategory = c
-        channels = app.repo.channels(c)
+        val list = app.repo.channels(c)
+        channels = list
+        nav.liveChannels = c to list
+    }
+    // Back from watching: put focus on the channel you were on.
+    LaunchedEffect(channels.isNotEmpty()) {
+        if (lastChannel != null && channels.any { it.id == lastChannel }) channelFocus.tryFocus(120)
     }
     LaunchedEffect(focusedCh?.id) {
         epg = emptyList()
@@ -91,6 +104,10 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
         }
     }
 
+    if (cats.isEmpty() && !loaded) {
+        Centered { Spinner() }
+        return
+    }
     if (cats.isEmpty()) {
         MessageBox("No live channels", if (sync.running) "Still loading your library…" else "Your provider has no live TV, or it's hidden by the library filter.")
         return
@@ -99,6 +116,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
     Row(Modifier.fillMaxSize().padding(top = TopBarHeight + 6.dp, start = ScreenPad, end = ScreenPad)) {
         LazyColumn(
             Modifier.width(230.dp).fillMaxHeight().focusRestorer(),
+            state = nav.list("live-cats"),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 30.dp),
         ) {
@@ -114,21 +132,26 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
         Spacer(Modifier.width(18.dp))
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight().focusRestorer(),
+            state = nav.list("live-ch-$selectedCat"),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 30.dp),
         ) {
             items(channels, key = { it.id }) { ch ->
                 ChannelRow(
                     ch = ch,
-                    onFocus = { focusedCh = ch },
+                    modifier = if (ch.id == lastChannel) Modifier.focusRequester(channelFocus) else Modifier,
+                    onFocus = {
+                        focusedCh = ch
+                        nav.focusMemory["live"] = ch.id
+                    },
                     onLongClick = {
-                        scope.launch {
+                        scope.launchSafe {
                             val on = app.repo.toggleFavorite(ch.id)
                             favNote = if (on) "Added ${ch.title} to Favorites" else "Removed ${ch.title} from Favorites"
                         }
                     },
                     onClick = {
-                        scope.launch { app.repo.livePlay(ch.id, channels.map { it.id })?.let { nav.play(it) } }
+                        scope.launchSafe { app.repo.livePlay(ch.id, channels.map { it.id })?.let { nav.play(it) } }
                     },
                 )
             }
@@ -200,11 +223,11 @@ private fun ListRow(text: String, selected: Boolean, onFocus: () -> Unit, onClic
 }
 
 @Composable
-private fun ChannelRow(ch: Item, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun ChannelRow(ch: Item, modifier: Modifier = Modifier, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.04f),

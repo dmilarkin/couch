@@ -24,6 +24,11 @@ import java.util.concurrent.TimeUnit
  */
 class CatalogSync(private val app: CouchApp) {
 
+    companion object {
+        /** Raise this when the title parser changes so every library is re-read once. */
+        const val CATALOG_VERSION = 2
+    }
+
     data class State(
         val running: Boolean = false,
         val stage: String = "",
@@ -81,7 +86,10 @@ class CatalogSync(private val app: CouchApp) {
             } else {
                 incomplete += label(kind)
             }
+            if (kind != "live") mergeUndated(kind)
         }
+        repairProgress()
+        app.prefs.catalogVersion = CATALOG_VERSION
         app.db.cache().prune(System.currentTimeMillis() - 30L * 24 * 3600_000)
         app.prefs.lastSync = System.currentTimeMillis()
         val warning = if (incomplete.isEmpty()) {
@@ -119,7 +127,8 @@ class CatalogSync(private val app: CouchApp) {
                     _state.update { it.copy(stage = "Downloading ${label(kind)}$again") }
                     x.downloadTo(file, action)
                     _state.update { it.copy(stage = "Saving ${label(kind)}") }
-                    importFile(file, kind, catMap, syncId, cfg, 0)
+                    val tags = if (kind == "live") emptySet() else providerTags(file)
+                    importFile(file, kind, catMap, syncId, cfg, 0, tags)
                     return true
                 } catch (e: CancellationException) {
                     throw e
@@ -155,6 +164,80 @@ class CatalogSync(private val app: CouchApp) {
         }
     }
 
+    /**
+     * Finds tags this provider puts in front of many titles ("XY - Title"), beyond the well-known
+     * ones like NF or AMZN. A tag counts once it's on at least 25 titles, so a real title like
+     * "AI: Artificial Intelligence" is never mistaken for one.
+     */
+    private fun providerTags(file: File): Set<String> {
+        val counts = HashMap<String, Int>()
+        var total = 0
+        try {
+            JsonReader(InputStreamReader(BufferedInputStream(FileInputStream(file), 64 * 1024), Charsets.UTF_8)).use { r ->
+                r.isLenient = true
+                if (r.peek() != JsonToken.BEGIN_ARRAY) return emptySet()
+                r.beginArray()
+                while (r.hasNext()) {
+                    if (r.peek() != JsonToken.BEGIN_OBJECT) {
+                        r.skipValue()
+                        continue
+                    }
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        if (r.nextName() == "name" && r.peek() == JsonToken.STRING) {
+                            total++
+                            TitleParser.prefixTokens(r.nextString()).forEach { t ->
+                                if (!TitleParser.isKnownTag(t)) counts[t] = (counts[t] ?: 0) + 1
+                            }
+                        } else {
+                            r.skipValue()
+                        }
+                    }
+                    r.endObject()
+                }
+            }
+        } catch (e: Exception) {
+            return emptySet()
+        }
+        val min = maxOf(25, total / 500)
+        return counts.filter { it.value >= min }.keys
+    }
+
+    /**
+     * "Dune (2021)" and plain "Dune" from another category should be one title. When an undated copy
+     * matches exactly one dated title, it joins that one.
+     */
+    private suspend fun mergeUndated(kind: String) {
+        val keys = app.db.items().keys(kind)
+        val years = HashMap<String, MutableSet<Int>>()
+        keys.forEach { if (it.year > 0 && it.search.isNotBlank()) years.getOrPut(it.search) { HashSet() }.add(it.year) }
+        val updates = keys.filter { it.year == 0 && it.search.isNotBlank() }
+            .mapNotNull { k -> years[k.search]?.singleOrNull()?.let { y -> k.id to "${k.search}|$y" } }
+        if (updates.isEmpty()) return
+        val db = app.db.openHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            updates.forEach { (id, gk) -> db.execSQL("UPDATE items SET groupKey = ? WHERE id = ?", arrayOf<Any?>(gk, id)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Movie resume points are stored per title group; when grouping improves, move them along. */
+    private suspend fun repairProgress() {
+        val progress = app.db.progress()
+        for (p in progress.recent()) {
+            if (p.kind != "movie" || p.upNext) continue
+            val item = app.db.items().get(p.itemId) ?: continue
+            val id = "mg:${item.groupKey}"
+            if (id == p.id) continue
+            val existing = progress.get(id)
+            if (existing == null || existing.updatedAt < p.updatedAt) progress.upsert(p.copy(id = id))
+            progress.delete(p.id)
+        }
+    }
+
     /** Reads a downloaded list and saves it in batches. Returns the running total for progress. */
     private suspend fun importFile(
         file: File,
@@ -163,6 +246,7 @@ class CatalogSync(private val app: CouchApp) {
         syncId: Long,
         cfg: Config,
         startCount: Int,
+        tags: Set<String> = emptySet(),
     ): Int {
         var count = startCount
         if (file.length() == 0L) return count
@@ -179,7 +263,7 @@ class CatalogSync(private val app: CouchApp) {
                     reader.skipValue()
                     continue
                 }
-                val item = toItem(kind, reader.readFlatObject(), catMap, syncId, cfg) ?: continue
+                val item = toItem(kind, reader.readFlatObject(), catMap, syncId, cfg, tags) ?: continue
                 batch += item
                 if (batch.size >= 1000) {
                     app.db.items().upsert(ArrayList(batch))
@@ -214,7 +298,14 @@ class CatalogSync(private val app: CouchApp) {
         else -> "live channels"
     }
 
-    private fun toItem(kind: String, m: Map<String, String?>, cats: Map<String, Category>, syncId: Long, cfg: Config): Item? {
+    private fun toItem(
+        kind: String,
+        m: Map<String, String?>,
+        cats: Map<String, Category>,
+        syncId: Long,
+        cfg: Config,
+        tags: Set<String> = emptySet(),
+    ): Item? {
         val idStr = (if (kind == "series") m["series_id"] else m["stream_id"]) ?: return null
         val sid = idStr.toLongOrNull() ?: return null
         val name = (m["name"] ?: m["title"])?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -222,7 +313,7 @@ class CatalogSync(private val app: CouchApp) {
         val cat = cats[catId]
         if (!cfg.showAdult && (m["is_adult"] == "1" || cat?.adult == true)) return null
 
-        val p = TitleParser.parse(name, cat?.lang)
+        val p = TitleParser.parse(name, cat?.lang, tags)
         val year = p.year.takeIf { it > 0 }
             ?: TitleParser.yearFrom(m["year"])
             ?: TitleParser.yearFrom(m["releaseDate"])
@@ -251,7 +342,8 @@ class CatalogSync(private val app: CouchApp) {
             genre = if (genres.isEmpty()) null else genres.joinToString(",", prefix = ",", postfix = ","),
             ext = m["container_extension"],
             plot = m["plot"]?.takeIf { it.isNotBlank() },
-            groupKey = if (kind == "movie") "$search|$year" else "$kind:$sid",
+            // Copies of the same movie or series (other languages, 4K, Netflix-tagged...) share a groupKey.
+            groupKey = if (kind != "live" && search.isNotBlank()) "$search|$year" else "$kind:$sid",
             num = m["num"]?.toIntOrNull() ?: 0,
             epgId = m["epg_channel_id"],
             tmdbId = (m["tmdb"] ?: m["tmdb_id"])?.takeIf { it.isNotBlank() && it != "0" },

@@ -8,7 +8,9 @@ An IPTV app for Google TV (built for a TCL set, works on any Android TV / Google
 - Downloads your provider's whole catalog into a local database, so browsing and search are instant.
 - Builds shelves on top of the provider's categories: language (read from tags like `EN |`, `FR -`, `[GR]`), decade, genre, top rated and recently added.
 - **Library filter:** switch off whole languages (say, Greek) or individual provider categories. Hidden things disappear everywhere: home, browse, search and live TV.
-- Merges duplicate copies of a movie (4K, FHD, HD, other languages) into one title with a version picker.
+- Merges duplicate copies of movies and series (4K, FHD, HD, other languages, and service tags like `NF`, `SC`, `AMZN` or `DSNP`) into one title with a version picker. Tags your provider puts in front of many titles are spotted automatically.
+- **Plan to Watch:** a list for later, separate from My List. Movies leave it once you've watched them.
+- **Discover** (needs a free TMDB key): live rows matched against your library, so everything in them is playable. Trending this week, new releases, Best of A24 / Neon / Studio Ghibli / Pixar / Blumhouse, best documentaries, horror, sci-fi, thrillers, classics, top series and more. With an OMDb key there's also a Rotten Tomatoes 90%+ row. The lists refresh on their own: trending twice a day, the rest every few days.
 - Remembers where you stopped in every movie and episode. Continue Watching, My List, and the next episode playing automatically.
 - Series: season tabs and an episode strip.
 - Player: playback speed (0.5x to 2x), quality (stream variants or the provider's versions), audio tracks, built-in subtitles, online subtitles from OpenSubtitles, zoom modes. Live TV has channel up/down and a now/next guide.
@@ -77,6 +79,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Player, with the controls hidden: left/right skips 10 seconds (hold to go faster), OK pauses, up/down shows the controls. On live TV, up/down changes the channel.
 - Player, with the controls showing: the bar has Audio, Subtitles, Speed, Quality, Version, Zoom and Next episode. Back hides the controls, and Back again leaves the player.
 
+**Open Couch when the TV turns on:** in Couch's Settings, under Startup, switch on **Open Couch when the TV turns on**. The TV then asks for the "Display over other apps" permission: switch Couch on there and press Back. From then on Couch opens whenever the TV wakes from standby or restarts. A small helper keeps running in the background for this, which also keeps the phone remote reachable while you're in other apps. If your TV never shows the permission screen, look under **Settings → Apps → Special app access → Display over other apps**, or grant it once from a computer with `adb shell appops set app.couch.tv SYSTEM_ALERT_WINDOW allow`.
+
 **On the phone:** Home, Browse, Search, Remote and Settings tabs. The Remote tab lists the subtitle tracks, so you can switch them off, back on, or to another language, or search online. "Play on TV" works whenever Couch is open on the TV. If the TV app is in the background, the title starts the moment you open Couch.
 
 ## Troubleshooting
@@ -86,6 +90,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 - **Live channels stutter or won't start.** In Settings, switch off **Live TV as HLS** to use MPEG-TS instead.
 - **A movie plays with no sound.** The TV can't decode that audio (usually DTS). Try another version. Or uncomment the `media3-ffmpeg-decoder` line in `app/build.gradle.kts`, using a version that matches Media3 from the Jellyfin releases page, and rebuild. That adds software decoding.
 - **Movies are missing from a language shelf.** Languages come from the provider's naming. Anything without a tag shows as "No language tag" in the Library filter.
+- **Couch closed by itself.** Open Settings in the phone remote and scroll to **Problem report**. Tap the box, copy everything and send it along. It shows exactly where it broke.
+- **Live TV says "Reconnecting…".** The provider dropped the stream. Couch reconnects on its own a few times before showing an error.
 - **Plain M3U playlists** (no username and password in the link) aren't supported. Nearly every provider offers the Xtream format.
 
 ## How it's built

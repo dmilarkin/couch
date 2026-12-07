@@ -36,7 +36,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun SearchScreen(app: CouchApp, nav: Nav) {
     var query by remember { mutableStateOf(nav.lastQuery) }
-    var results by remember { mutableStateOf<SearchResult?>(null) }
+    var results by remember { mutableStateOf(nav.lastResults?.takeIf { it.first == nav.lastQuery }?.second) }
+    val restore = remember { FocusRequester() }
+    val memory = remember { nav.focusMemory["search"] }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -48,10 +50,31 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
             results = null
             return@LaunchedEffect
         }
+        // Same search as before (e.g. back from a title): keep the results and your place.
+        if (nav.lastResults?.first == query && results != null) return@LaunchedEffect
         delay(300)
-        results = app.repo.search(query)
+        val r = app.repo.search(query)
+        results = r
+        nav.lastResults = query to r
     }
+    LaunchedEffect(results != null) { if (results != null && memory != null) restore.tryFocus(120) }
     LaunchedEffect(Unit) { if (query.isBlank()) fieldFocus.tryFocus(150) }
+
+    // Nothing typed yet: show what's trending (from Discover) as ideas.
+    var trending by remember { mutableStateOf(nav.homeDiscover.orEmpty().filter { it.key.startsWith("disc-trending") }) }
+    LaunchedEffect(Unit) {
+        if (trending.isNotEmpty() || !app.discover.enabled) return@LaunchedEffect
+        trending = listOfNotNull("trending-movies", "trending-tv").mapNotNull { id ->
+            app.discover.shelf(id)?.let { s ->
+                try {
+                    app.discover.row(s)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    null
+                }
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(top = TopBarHeight + 8.dp)) {
         Row(Modifier.padding(horizontal = ScreenPad), verticalAlignment = Alignment.CenterVertically) {
@@ -79,10 +102,26 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
         }
         val r = results
         when {
+            query.isBlank() && trending.isNotEmpty() -> LazyColumn(
+                Modifier.fillMaxWidth().padding(top = 18.dp),
+                state = nav.list("search-trending"),
+                contentPadding = PaddingValues(bottom = 40.dp),
+            ) {
+                items(trending, key = { it.key }) { row ->
+                    ContentRow(
+                        row = row,
+                        state = nav.list("search-${row.key}"),
+                        restoreId = null,
+                        restoreRequester = restore,
+                        onFocus = {},
+                        onClick = { c -> nav.open(c.id) },
+                    )
+                }
+            }
             query.isBlank() -> MessageBox("Find anything", "Search by title. Results come from your whole library, minus anything you've hidden.")
             r == null -> Centered { Spinner() }
             r.isEmpty -> MessageBox("No matches for \"$query\"")
-            else -> LazyColumn(Modifier.fillMaxWidth().padding(top = 18.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+            else -> LazyColumn(Modifier.fillMaxWidth().padding(top = 18.dp), state = nav.list("search"), contentPadding = PaddingValues(bottom = 40.dp)) {
                 val rows = listOf(
                     DataRow("s-movies", "Movies", r.movies.map { app.repo.cardOf(it) }),
                     DataRow("s-series", "Series", r.series.map { app.repo.cardOf(it) }),
@@ -92,12 +131,12 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
                     ContentRow(
                         row = row,
                         state = nav.list("search-${row.key}"),
-                        restoreId = null,
-                        restoreRequester = remember { FocusRequester() },
-                        onFocus = {},
+                        restoreId = memory?.takeIf { it.substringBefore('|') == row.key }?.substringAfter('|'),
+                        restoreRequester = restore,
+                        onFocus = { c -> nav.focusMemory["search"] = "${row.key}|${c.id}" },
                         onClick = { c ->
                             if (c.id.startsWith("live:")) {
-                                scope.launch { app.repo.livePlay(c.id)?.let { nav.play(it) } }
+                                scope.launchSafe { app.repo.livePlay(c.id)?.let { nav.play(it) } }
                             } else {
                                 nav.open(c.id)
                             }

@@ -29,23 +29,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.couch.tv.CouchApp
+import app.couch.tv.CrashLog
 import app.couch.tv.data.Card
 import app.couch.tv.data.Peek
+import app.couch.tv.data.Repo
 import app.couch.tv.data.Row as DataRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Apple TV style home: the focused poster's backdrop fills the screen, rows of shelves below. */
 @Composable
 fun HomeScreen(app: CouchApp, nav: Nav) {
-    var rows by remember { mutableStateOf(nav.homeRows) }
+    var localRows by remember { mutableStateOf(nav.homeRows) }
+    var discoverRows by remember { mutableStateOf(nav.homeDiscover ?: emptyList()) }
+    val rows = localRows?.let { Repo.mergeHome(it, discoverRows) }
     val sync by app.sync.state.collectAsState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(sync.finishedAt) {
-        val fresh = app.repo.homeRows()
+        val fresh = try {
+            app.repo.homeRows()
+        } catch (e: Exception) {
+            if (e !is CancellationException) CrashLog.note(e)
+            return@LaunchedEffect
+        }
         nav.homeRows = fresh
-        rows = fresh
+        localRows = fresh
+    }
+    // Trending and "best of" rows come from the internet, so they load separately and slot in when ready.
+    LaunchedEffect(sync.finishedAt) {
+        val d = try {
+            app.discover.homeRows()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            emptyList()
+        }
+        nav.homeDiscover = d
+        discoverRows = d
     }
 
     var focused by remember { mutableStateOf<Card?>(null) }
@@ -108,9 +129,9 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
                             onClick = { c ->
                                 val p = c.resume
                                 if (p != null) {
-                                    scope.launch { app.repo.resume(p)?.let { nav.play(it) } }
+                                    scope.launchSafe { app.repo.resume(p)?.let { nav.play(it) } }
                                 } else if (c.id.startsWith("live:")) {
-                                    scope.launch { app.repo.livePlay(c.id)?.let { nav.play(it) } }
+                                    scope.launchSafe { app.repo.livePlay(c.id)?.let { nav.play(it) } }
                                 } else {
                                     nav.open(c.id)
                                 }
