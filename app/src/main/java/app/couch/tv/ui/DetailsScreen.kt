@@ -103,15 +103,12 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(backdrop)
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = nav.list("movie-$id"),
-            contentPadding = PaddingValues(top = 70.dp, bottom = 40.dp),
-        ) {
-            item {
+        DetailsLayout(
+            topPadding = 56.dp,
+            top = {
                 Column(Modifier.padding(horizontal = ScreenPad).width(620.dp)) {
                     Text(item.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp)
-                    meta?.tagline?.let { Text(it, fontSize = 15.sp, color = Muted, modifier = Modifier.padding(top = 4.dp)) }
+                    meta?.tagline?.let { Text(it, fontSize = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
                     Spacer(Modifier.height(10.dp))
                     MetaLine(
                         listOfNotNull(
@@ -123,17 +120,15 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     RatingsLine(item.rating, info?.rating ?: 0.0, meta)
                     Spacer(Modifier.height(12.dp))
                     val plot = meta?.overview ?: info?.plot ?: item.plot
-                    if (plot != null) Text(plot, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 5, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
+                    if (plot != null) Text(plot, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
                     val credits = listOfNotNull(
                         info?.director?.let { "Director: $it" },
                         (info?.cast ?: meta?.cast)?.let { "Cast: $it" },
                     )
                     credits.forEach { Text(it, fontSize = 13.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
                 }
-            }
-            item {
                 Row(
-                    Modifier.padding(start = ScreenPad, top = 22.dp, end = ScreenPad),
+                    Modifier.padding(start = ScreenPad, top = 20.dp, end = ScreenPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (canResume && progress != null) {
@@ -153,10 +148,15 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                         ActionButton("Trailer") { openTrailer(ctx, trailer) }
                     }
                 }
-            }
-            if (details.versions.size > 1) {
-                item {
-                    Column(Modifier.padding(start = ScreenPad, top = 20.dp)) {
+                if (progress != null && progress.durationMs > 0 && canResume) {
+                    ProgressLine(
+                        progress.positionMs.toFloat() / progress.durationMs,
+                        Modifier.padding(start = ScreenPad, top = 12.dp).width(280.dp),
+                        height = 4.dp,
+                    )
+                }
+                if (details.versions.size > 1) {
+                    Column(Modifier.padding(start = ScreenPad, top = 18.dp)) {
                         Text("Version", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(details.versions, key = { it.id }) { v ->
@@ -165,27 +165,11 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                         }
                     }
                 }
-            }
-            if (progress != null && progress.durationMs > 0 && canResume) {
-                item {
-                    Box(
-                        Modifier
-                            .padding(start = ScreenPad, top = 14.dp)
-                            .width(280.dp)
-                            .height(4.dp)
-                            .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(2.dp)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth((progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f))
-                                .height(4.dp)
-                                .background(Accent, RoundedCornerShape(2.dp)),
-                        )
-                    }
-                }
-            }
-            if (details.similar.isNotEmpty()) {
-                item {
+            },
+            bottom = if (details.similar.isEmpty()) {
+                null
+            } else {
+                {
                     Spacer(Modifier.height(30.dp))
                     ContentRow(
                         row = DataRow("similar", "More like this", details.similar.map { app.repo.cardOf(it) }),
@@ -196,8 +180,8 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                         onClick = { c -> nav.open(c.id) },
                     )
                 }
-            }
-        }
+            },
+        )
     }
 }
 

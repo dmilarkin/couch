@@ -45,9 +45,11 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
     var discoverRows by remember { mutableStateOf(nav.homeDiscover ?: emptyList()) }
     val rows = localRows?.let { Repo.mergeHome(it, discoverRows) }
     val sync by app.sync.state.collectAsState()
+    val homeVersion by app.bus.homeVersion.collectAsState()
     val scope = rememberCoroutineScope()
+    var menuFor by remember { mutableStateOf<Card?>(null) }
 
-    LaunchedEffect(sync.finishedAt) {
+    LaunchedEffect(sync.finishedAt, homeVersion) {
         val fresh = try {
             app.repo.homeRows()
         } catch (e: Exception) {
@@ -137,16 +139,45 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
                                 }
                             },
                             onLongClick = { c ->
-                                // Long press on Continue Watching opens the details instead of resuming.
-                                if (c.resume != null) nav.open(c.id)
+                                // Hold OK on Continue Watching for options (details, remove).
+                                if (c.resume != null) menuFor = c
                             },
                         )
                     }
                 }
             }
         }
+        menuFor?.let { c ->
+            SidePanel(
+                title = c.title,
+                options = listOf(
+                    Opt(CwAction.Resume, "Resume"),
+                    Opt(CwAction.Details, "Go to details"),
+                    Opt(CwAction.Remove, "Remove from Continue Watching", "It comes back if you watch it again"),
+                ),
+                isSelected = { false },
+                onSelect = { a ->
+                    menuFor = null
+                    when (a) {
+                        CwAction.Resume -> c.resume?.let { p -> scope.launchSafe { app.repo.resume(p)?.let { nav.play(it) } } }
+                        CwAction.Details -> nav.open(c.id)
+                        CwAction.Remove -> scope.launchSafe {
+                            app.repo.dismissContinue(c.id)
+                            val fresh = app.repo.homeRows()
+                            nav.homeRows = fresh
+                            localRows = fresh
+                            nav.focusMemory.remove("home")
+                            restore.tryFocus(120)
+                        }
+                    }
+                },
+                onDismiss = { menuFor = null },
+            )
+        }
     }
 }
+
+private enum class CwAction { Resume, Details, Remove }
 
 @Composable
 private fun Hero(card: Card?, peek: Peek?) {
@@ -180,12 +211,15 @@ private fun Hero(card: Card?, peek: Peek?) {
             }
             Spacer(Modifier.height(10.dp))
             val plot = peek?.plot ?: item?.plot
+            if (card.resume != null) {
+                Text("Hold OK for options, like removing it from Continue Watching", fontSize = 12.sp, color = Faint, modifier = Modifier.padding(bottom = 6.dp))
+            }
             if (plot != null) {
                 Text(
                     plot,
                     fontSize = 14.sp,
                     color = Color.White.copy(alpha = 0.85f),
-                    maxLines = 3,
+                    maxLines = if (card.resume != null) 2 else 3,
                     overflow = TextOverflow.Ellipsis,
                     lineHeight = 20.sp,
                     modifier = Modifier.width(520.dp),

@@ -51,6 +51,14 @@
   .card.wide .img { aspect-ratio: 16/9; }
   .card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .card .t { font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .t { display: flex; gap: 5px; }
+  .card .t .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .t .yr { flex: none; color: var(--muted); }
+  .hscroll .btn { flex: none; white-space: nowrap; }
+  .cw { flex: 0 0 auto; display: flex; flex-direction: column; align-items: stretch; scroll-snap-align: start; }
+  .cw .rm { background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; padding: 6px 0 0; text-align: left; cursor: pointer; }
+  .prog { height: 4px; border-radius: 2px; background: rgba(255,255,255,.15); margin-top: 8px; overflow: hidden; }
+  .prog i { display: block; height: 100%; background: var(--accent); }
   .card .s { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.55); }
   .bar i { display: block; height: 100%; background: var(--accent); }
@@ -194,14 +202,23 @@ function render() {
 }
 
 // ---------------------------------------------------------------- cards
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return m + " min ago";
+  const h = Math.round(m / 60);
+  return h < 48 ? h + " h ago" : Math.round(h / 24) + " days ago";
+}
 function cardHtml(c, opts = {}) {
   const wide = opts.wide || c.wide;
   const prog = c.progress > 0 ? `<div class="bar"><i style="width:${Math.max(3, Math.min(100, c.progress * 100))}%"></i></div>` : "";
   const badge = c.quality === "4K" ? `<span class="badge">4K</span>` : "";
-  const sub = c.subtitle || [c.year > 0 ? c.year : "", c.lang || ""].filter(Boolean).join(" · ");
+  const showYear = !wide && !c.resume && c.year > 0;
+  const sub = showYear ? (c.lang || "") : (c.subtitle || [c.year > 0 ? c.year : "", c.lang || ""].filter(Boolean).join(" · "));
+  const title = `<span class="tt">${esc(c.title)}</span>` + (showYear ? `<span class="yr">${c.year}</span>` : "");
   return `<button class="card ${wide ? "wide" : ""}" data-id="${esc(c.id)}" data-ep="${esc(c.episodeId || "")}" data-resume="${c.resume ? 1 : ""}">
     <div class="img">${esc(c.title)}${img(c.image || c.poster)}${badge}${prog}</div>
-    <div class="t">${esc(c.title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</button>`;
+    <div class="t">${title}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</button>`;
 }
 app.addEventListener("click", e => {
   const c = e.target.closest(".card[data-id]");
@@ -255,7 +272,8 @@ function renderSetup(changing) {
 
 // ---------------------------------------------------------------- home
 function syncLine(s) {
-  return `Loading library: ${esc(s.stage || "")}… ${s.movies.toLocaleString()} movies · ${s.series.toLocaleString()} series · ${s.live.toLocaleString()} channels`;
+  return `${s.percent || 0}% · ${esc(s.detail || s.stage || "Starting")}<div class="prog"><i style="width:${Math.max(2, s.percent || 0)}%"></i></div>
+    <span>${s.movies.toLocaleString()} movies · ${s.series.toLocaleString()} series · ${s.live.toLocaleString()} channels</span>`;
 }
 async function renderHome() {
   const my = renderToken;
@@ -264,7 +282,7 @@ async function renderHome() {
     state = await api("/api/state");
     if (my !== renderToken) return;
     if (state.sync.running) {
-      $("#banner").innerHTML = `<div class="banner"><b>Your TV is building the library</b><span class="small muted">${syncLine(state.sync)}</span></div>`;
+      $("#banner").innerHTML = `<div class="banner"><b>Your TV is updating the library</b><span class="small muted">${syncLine(state.sync)}</span></div>`;
       pollTimer = setInterval(async () => {
         try { state = await api("/api/state"); } catch (e) { return; }
         if (!state.sync.running) { render(); return; }
@@ -278,8 +296,17 @@ async function renderHome() {
     const d = await api("/api/home");
     if (my !== renderToken) return;
     if (!d.rows.length) { $("#rows").innerHTML = `<div class="empty">Nothing here yet.</div>`; return; }
-    $("#rows").innerHTML = d.rows.map(r =>
-      `<h2>${esc(r.title)}</h2><div class="hscroll">${r.cards.map(c => cardHtml(c, { wide: r.wide })).join("")}</div>`).join("");
+    $("#rows").innerHTML = d.rows.map(r => {
+      const cards = r.key === "cw"
+        ? r.cards.map(c => `<div class="cw">${cardHtml(c, { wide: r.wide })}<button class="rm" data-rm="${esc(c.id)}">✕ Remove</button></div>`).join("")
+        : r.cards.map(c => cardHtml(c, { wide: r.wide })).join("");
+      return `<h2>${esc(r.title)}</h2><div class="hscroll">${cards}</div>`;
+    }).join("");
+    $$("[data-rm]").forEach(b => b.onclick = async ev => {
+      ev.stopPropagation();
+      try { await api("/api/continue/remove", { id: b.dataset.rm }); b.closest(".cw").remove(); toast("Removed from Continue Watching"); }
+      catch (e) { toast(e.message); }
+    });
   } catch (e) { $("#rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -321,28 +348,31 @@ async function renderDiscover() {
     const d = await api("/api/discover");
     if (my !== renderToken) return;
     const chips = (label, list) => `<h3>${label}</h3><div class="hscroll" style="gap:8px">${list.map(s => `<button class="btn small" data-col="${esc(s.id)}" data-title="${esc(s.title)}">${esc(s.title)}</button>`).join("")}</div>`;
-    $("#filters").outerHTML = `<div id="filters">${chips("Streaming services", d.services)}${chips("Genres", d.genres)}</div>`;
+    $("#filters").outerHTML = `<div id="filters">${chips("Genres", d.genres)}</div>`;
     $$("[data-col]").forEach(b => b.onclick = () => { browse.col = { id: b.dataset.col, title: b.dataset.title, kind: "movie", sort: "popular" }; render(); });
     if (!d.enabled) {
-      $("#grid").innerHTML = `<div class="empty">Add a free TMDB key in Settings to unlock trending lists and the best-of rows here, and to see what's on each streaming service right now.</div>`;
+      $("#grid").innerHTML = `<div class="empty">Add a free TMDB key in Settings to unlock trending lists, best-of rows and dozens more here, and to fill the genre pages.</div>`;
       return;
     }
     $("#grid").innerHTML = `<div id="disc"></div><div class="spinner" id="discSpin"></div>`;
     let shown = 0;
-    for (const s of d.shelves) {
-      let r;
-      try { r = await api("/api/discover?id=" + encodeURIComponent(s.id)); } catch (e) { continue; }
+    // Four lists at a time, shown in order.
+    for (let i = 0; i < d.shelves.length; i += 4) {
+      const got = await Promise.all(d.shelves.slice(i, i + 4).map(s =>
+        api("/api/discover?id=" + encodeURIComponent(s.id)).catch(() => ({ row: null }))));
       if (my !== renderToken) return;
-      if (!r.row) continue;
-      shown++;
-      $("#disc").insertAdjacentHTML("beforeend", `<h2>${esc(r.row.title)}</h2><div class="hscroll">${r.row.cards.map(c => cardHtml(c)).join("")}</div>`);
+      for (const r of got) {
+        if (!r.row) continue;
+        shown++;
+        $("#disc").insertAdjacentHTML("beforeend", `<h2>${esc(r.row.title)}</h2><div class="hscroll">${r.row.cards.map(c => cardHtml(c)).join("")}</div>`);
+      }
     }
     const sp = $("#discSpin"); if (sp) sp.remove();
     if (!shown) $("#disc").innerHTML = `<div class="empty">None of the lists matched titles in your library yet.</div>`;
   } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-// A streaming service or genre page.
+// A genre page.
 async function renderCollection() {
   const c = browse.col;
   $("#filters").outerHTML = `<div id="filters" class="wrap">
@@ -363,11 +393,10 @@ async function loadCollection(reset) {
     const d = await api(`/api/collection?id=${encodeURIComponent(c.id)}&kind=${c.kind}&sort=${c.sort}&offset=${c.items.length}`);
     if (my !== renderToken) return;
     c.items = c.items.concat(d.items);
-    if (d.service) $("#colNote").textContent = `${d.total} titles in your library. Availability from JustWatch via TMDB, plus your provider's ${c.title} categories.`;
-    else $("#colNote").textContent = `${d.total} titles in your library.`;
+    $("#colNote").textContent = d.tmdb ? `${d.total} titles in your library.` : `${d.total} titles. Add a free TMDB key in Settings to match far more of your library.`;
     $("#grid").innerHTML = c.items.length
       ? `<div class="grid">${c.items.map(i => cardHtml(i)).join("")}</div>` + (d.more ? `<div class="wrap" style="margin-top:16px"><button class="btn block" id="colMore">Load more</button></div>` : "")
-      : `<div class="empty">None of these are in your library. Try ${c.kind === "movie" ? "Series" : "Movies"}.</div>`;
+      : `<div class="empty">${d.syncing ? "Your library is still updating. This page fills in when it's done." : d.tmdb ? `None of these are in your library. Try ${c.kind === "movie" ? "Series" : "Movies"}.` : "Your provider doesn't tag titles by genre. Add a free TMDB key in Settings and this page fills in."}</div>`;
     const m = $("#colMore"); if (m) m.onclick = () => { m.textContent = "Loading…"; loadCollection(false); };
   } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -578,7 +607,7 @@ async function renderSettings() {
     <h3>Library</h3>
     <div class="list">
       <button class="item" id="openFilter"><div class="grow"><div>Library filter</div><div class="sub">Choose which languages and categories show up</div></div><span class="muted">›</span></button>
-      <button class="item" id="refresh"><div class="grow"><div>Refresh library</div><div class="sub">${state.sync.running ? esc(state.sync.stage) + "…" : state.sync.warning ? `<span style="color:var(--accent)">${esc(state.sync.warning)}</span>` : `${(counts.movie || 0).toLocaleString()} movies · ${(counts.series || 0).toLocaleString()} series · ${(counts.live || 0).toLocaleString()} channels`}</div></div></button>
+      <button class="item" id="refresh"><div class="grow"><div>Refresh library</div><div class="sub">${state.sync.running ? `Updating now, ${state.sync.percent || 0}%: ${esc(state.sync.detail || state.sync.stage)}` : state.sync.warning ? `<span style="color:var(--accent)">${esc(state.sync.warning)}</span>` : `${(counts.movie || 0).toLocaleString()} movies · ${(counts.series || 0).toLocaleString()} series · ${(counts.live || 0).toLocaleString()} channels`}</div></div></button>
     </div>
 
     <h3>Preferences</h3>
@@ -607,6 +636,8 @@ async function renderSettings() {
       <label>OpenSubtitles username</label><input id="osUser" value="${esc(s.osUser || "")}" autocapitalize="off" autocorrect="off" spellcheck="false">
       <label>OpenSubtitles password</label><input id="osPass" type="password" placeholder="Leave empty to keep">
       <div style="height:14px"></div><button class="btn primary block" id="saveKeys">Save</button>
+      ${s.keyCheck ? `<div class="hint" style="margin-top:12px">Last check${s.keyCheckAt ? ` (${ago(s.keyCheckAt)})` : ""}: ${esc(s.keyCheck)}</div>` : ""}
+      <div class="hint">Couch uses each key when it opens, at most twice a day, so keys that expire when unused (like OpenSubtitles) stay active.</div>
     </div>
     <div id="diag"></div>
     <p class="small" style="margin-top:20px">This product uses the TMDB API but is not endorsed or certified by TMDB. Tip: Share › Add to Home Screen makes this feel like an app.</p>`;
@@ -636,7 +667,11 @@ async function renderSettings() {
     ["tmdbKey", "omdbKey", "osKey", "osPass"].forEach(id => { const v = $("#" + id).value.trim(); if (v) body[id] = v; });
     const u = $("#osUser").value.trim(); if (u !== (s.osUser || "")) body.osUser = u;
     if (!Object.keys(body).length) { toast("Nothing to save"); return; }
-    save(body, "Saved. Your TV is updated.").then(() => renderSettings());
+    save(body, "Saved. Checking the keys…").then(() => {
+      renderSettings();
+      // The TV tests new keys in the background; show the result when it's in.
+      setTimeout(() => { if (tab === "settings") renderSettings(); }, 5000);
+    });
   };
 }
 

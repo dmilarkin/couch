@@ -27,6 +27,10 @@ class CatalogSync(private val app: CouchApp) {
     companion object {
         /** Raise this when the title parser changes so every library is re-read once. */
         const val CATALOG_VERSION = 2
+
+        // Share of the progress bar for movies, series and channels.
+        val STEP_START = listOf(0f, 0.5f, 0.8f)
+        val STEP_WEIGHT = listOf(0.5f, 0.3f, 0.2f)
     }
 
     data class State(
@@ -38,7 +42,45 @@ class CatalogSync(private val app: CouchApp) {
         val error: String? = null,
         val warning: String? = null,
         val finishedAt: Long = 0L,
-    )
+        /** Which part is loading: 1 movies, 2 series, 3 channels (0 while signing in). */
+        val step: Int = 0,
+        /** Download progress of the current part. size is -1 when the provider doesn't say. */
+        val bytes: Long = 0L,
+        val size: Long = -1L,
+        /** Saving progress of the current part (titles saved out of the total in the download). */
+        val done: Int = 0,
+        val total: Int = 0,
+    ) {
+        /** The whole update as 0..1. Movies are the biggest part, channels the smallest. */
+        val fraction: Float
+            get() {
+                if (!running || step == 0) return 0f
+                val part = when {
+                    total > 0 -> 0.4f + 0.6f * (done.toFloat() / total).coerceIn(0f, 1f)
+                    size > 0 -> 0.4f * (bytes.toFloat() / size).coerceIn(0f, 1f)
+                    // Unknown size: creep forward with each megabyte so it never looks frozen.
+                    bytes > 0 -> 0.4f * (bytes / 1_048_576f).let { it / (it + 25f) }
+                    else -> 0f
+                }
+                val start = STEP_START.getOrElse(step - 1) { 0f }
+                val weight = STEP_WEIGHT.getOrElse(step - 1) { 0f }
+                return (start + weight * part).coerceIn(0f, 0.99f)
+            }
+
+        val percent: Int get() = (fraction * 100).toInt()
+
+        /** One line for screens: "Downloading movies · 42 MB" or "Saving movies · 12,000 of 31,245". */
+        val detail: String
+            get() = when {
+                !running -> stage
+                total > 0 -> "$stage · %,d of %,d".format(done.coerceAtMost(total), total)
+                bytes > 0 && size > 0 -> "$stage · %d of %d MB".format(bytes / 1_048_576, size / 1_048_576)
+                bytes > 0 -> "$stage · %d MB".format(bytes / 1_048_576)
+                else -> stage
+            }
+    }
+
+    private var countItems = true
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -72,8 +114,9 @@ class CatalogSync(private val app: CouchApp) {
             Triple("live", "get_live_categories", "get_live_streams"),
         )
         val incomplete = mutableListOf<String>()
-        for ((kind, catAction, listAction) in plan) {
-            _state.update { it.copy(stage = "Loading ${label(kind)}") }
+        for ((i, step) in plan.withIndex()) {
+            val (kind, catAction, listAction) = step
+            _state.update { it.copy(stage = "Loading ${label(kind)}", step = i + 1, bytes = 0, size = -1, done = 0, total = 0) }
             val cfg = app.prefs.config.value
             val cats = x.categories(catAction).mapIndexed { i, (id, name) ->
                 Category(kind, id, name, TitleParser.categoryLang(name), i, TitleParser.isAdult(name))
@@ -124,10 +167,12 @@ class CatalogSync(private val app: CouchApp) {
             for (attempt in 1..3) {
                 try {
                     val again = if (attempt > 1) " (attempt $attempt of 3)" else ""
-                    _state.update { it.copy(stage = "Downloading ${label(kind)}$again") }
-                    x.downloadTo(file, action)
+                    _state.update { it.copy(stage = "Downloading ${label(kind)}$again", bytes = 0, size = -1, done = 0, total = 0) }
+                    x.downloadTo(file, action) { got, size -> _state.update { it.copy(bytes = got, size = size) } }
                     _state.update { it.copy(stage = "Saving ${label(kind)}") }
-                    val tags = if (kind == "live") emptySet() else providerTags(file)
+                    val (count, tags) = scan(file, wantTags = kind != "live")
+                    _state.update { it.copy(total = count, done = 0) }
+                    countItems = true
                     importFile(file, kind, catMap, syncId, cfg, 0, tags)
                     return true
                 } catch (e: CancellationException) {
@@ -141,8 +186,11 @@ class CatalogSync(private val app: CouchApp) {
             if (wanted.isEmpty()) return false
             var total = 0
             var failed = 0
+            countItems = false
             wanted.forEachIndexed { i, cat ->
-                _state.update { it.copy(stage = "Loading ${label(kind)} one category at a time (${i + 1} of ${wanted.size})") }
+                _state.update {
+                    it.copy(stage = "Loading ${label(kind)} one category at a time", done = i, total = wanted.size, bytes = 0, size = -1)
+                }
                 var ok = false
                 for (attempt in 1..3) {
                     try {
@@ -169,13 +217,13 @@ class CatalogSync(private val app: CouchApp) {
      * ones like NF or AMZN. A tag counts once it's on at least 25 titles, so a real title like
      * "AI: Artificial Intelligence" is never mistaken for one.
      */
-    private fun providerTags(file: File): Set<String> {
+    private fun scan(file: File, wantTags: Boolean): Pair<Int, Set<String>> {
         val counts = HashMap<String, Int>()
         var total = 0
         try {
             JsonReader(InputStreamReader(BufferedInputStream(FileInputStream(file), 64 * 1024), Charsets.UTF_8)).use { r ->
                 r.isLenient = true
-                if (r.peek() != JsonToken.BEGIN_ARRAY) return emptySet()
+                if (r.peek() != JsonToken.BEGIN_ARRAY) return 0 to emptySet()
                 r.beginArray()
                 while (r.hasNext()) {
                     if (r.peek() != JsonToken.BEGIN_OBJECT) {
@@ -186,8 +234,11 @@ class CatalogSync(private val app: CouchApp) {
                     while (r.hasNext()) {
                         if (r.nextName() == "name" && r.peek() == JsonToken.STRING) {
                             total++
-                            TitleParser.prefixTokens(r.nextString()).forEach { t ->
-                                if (!TitleParser.isKnownTag(t)) counts[t] = (counts[t] ?: 0) + 1
+                            val name = r.nextString()
+                            if (wantTags) {
+                                TitleParser.prefixTokens(name).forEach { t ->
+                                    if (!TitleParser.isKnownTag(t)) counts[t] = (counts[t] ?: 0) + 1
+                                }
                             }
                         } else {
                             r.skipValue()
@@ -197,10 +248,10 @@ class CatalogSync(private val app: CouchApp) {
                 }
             }
         } catch (e: Exception) {
-            return emptySet()
+            return total to emptySet()
         }
         val min = maxOf(25, total / 500)
-        return counts.filter { it.value >= min }.keys
+        return total to counts.filter { it.value >= min }.keys
     }
 
     /**
@@ -284,11 +335,12 @@ class CatalogSync(private val app: CouchApp) {
 
     private fun report(kind: String, count: Int) {
         _state.update {
-            when (kind) {
+            val s = when (kind) {
                 "movie" -> it.copy(movies = count)
                 "series" -> it.copy(series = count)
                 else -> it.copy(live = count)
             }
+            if (countItems) s.copy(done = count) else s
         }
     }
 

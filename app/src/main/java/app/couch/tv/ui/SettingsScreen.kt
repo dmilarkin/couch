@@ -88,7 +88,7 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             item {
                 val last = app.prefs.lastSync
                 val detail = if (sync.running) {
-                    "Updating now: ${sync.stage}"
+                    "Updating now, ${sync.percent}%: ${sync.detail}"
                 } else if (sync.warning != null) {
                     sync.warning
                 } else {

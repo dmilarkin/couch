@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.couch.tv.CouchApp
+import app.couch.tv.data.CatalogSync
 import app.couch.tv.remote.RemoteCommand
 
 @Composable
@@ -46,7 +47,7 @@ fun CouchRoot(app: CouchApp) {
             else -> {
                 BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
                 when (val s = nav.top) {
-                    Screen.Main -> MainScreen(app, nav, sync.running)
+                    Screen.Main -> MainScreen(app, nav, sync)
                     is Screen.Movie -> key(s.id) { MovieScreen(app, nav, s.id) }
                     is Screen.Show -> key(s.id) { SeriesScreen(app, nav, s.id) }
                     is Screen.Player -> key(s.req) { PlayerScreen(app, nav, s.req) }
@@ -59,7 +60,7 @@ fun CouchRoot(app: CouchApp) {
 }
 
 @Composable
-fun MainScreen(app: CouchApp, nav: Nav, syncing: Boolean) {
+fun MainScreen(app: CouchApp, nav: Nav, sync: CatalogSync.State) {
     BackHandler(enabled = nav.tab != Tab.Home) { nav.tab = Tab.Home }
     Box(Modifier.fillMaxSize()) {
         when (nav.tab) {
@@ -74,6 +75,6 @@ fun MainScreen(app: CouchApp, nav: Nav, syncing: Boolean) {
         val cfg by app.prefs.config.collectAsState()
         // Recomputed when settings change (e.g. pairing switched on), and on each tab switch.
         val qr = remember(cfg.requirePairing, nav.tab) { app.quickQrUrl() }
-        TopBar(nav, syncing, qr)
+        TopBar(nav, sync, qr)
     }
 }

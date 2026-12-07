@@ -113,7 +113,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
         return
     }
 
-    Row(Modifier.fillMaxSize().padding(top = TopBarHeight + 6.dp, start = ScreenPad, end = ScreenPad)) {
+    Row(Modifier.fillMaxSize().padding(top = TopBarHeight + QrOverhang, start = ScreenPad, end = ScreenPad)) {
         LazyColumn(
             Modifier.width(230.dp).fillMaxHeight().focusRestorer(),
             state = nav.list("live-cats"),

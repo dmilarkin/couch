@@ -80,6 +80,7 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import app.couch.tv.data.Card
+import app.couch.tv.data.CatalogSync
 import app.couch.tv.data.Row as ContentRowData
 import app.couch.tv.remote.NetUtil
 import coil.compose.AsyncImage
@@ -89,6 +90,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 
 // ---------------------------------------------------------------- posters
 
@@ -102,6 +112,8 @@ fun PosterCard(
     badge: String? = null,
     progress: Float? = null,
     subcaption: String? = null,
+    /** Shown after the title, e.g. "Dune 2021". 0 hides it. */
+    year: Int = 0,
     showCaption: Boolean = true,
     onFocus: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
@@ -167,14 +179,17 @@ fun PosterCard(
             }
         }
         if (showCaption) {
-            Text(
-                title,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (focused) Color.White else Muted,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (focused) Color.White else Muted,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (year > 0) Text("  $year", fontSize = 12.sp, maxLines = 1, color = Faint)
+            }
             if (subcaption != null) {
                 Text(subcaption, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Faint)
             }
@@ -214,6 +229,7 @@ fun ContentRow(
                     badge = c.badge,
                     progress = c.progress,
                     subcaption = if (row.wide) c.subtitle else null,
+                    year = if (row.wide) 0 else c.item?.year ?: 0,
                     onFocus = { onFocus(c) },
                     onLongClick = onLongClick?.let { f -> { f(c) } },
                     onClick = { onClick(c) },
@@ -283,9 +299,11 @@ fun TabPill(label: String, selected: Boolean, modifier: Modifier = Modifier, onC
 }
 
 @Composable
-fun TopBar(nav: Nav, syncing: Boolean, phoneQr: String? = null) {
+fun TopBar(nav: Nav, sync: CatalogSync.State, phoneQr: String? = null) {
+    val showQr = phoneQr != null && nav.tab != Tab.Settings
+    Box(Modifier.fillMaxWidth()) {
     Row(
-        Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = ScreenPad),
+        Modifier.fillMaxWidth().height(TopBarHeight).padding(start = ScreenPad, end = if (showQr) ScreenPad + QrReserve else ScreenPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Couch", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(end = 22.dp))
@@ -295,12 +313,30 @@ fun TopBar(nav: Nav, syncing: Boolean, phoneQr: String? = null) {
             }
         }
         Spacer(Modifier.weight(1f))
-        if (syncing) Text("Updating library…", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(end = 14.dp))
-        // Always-on QR code so a phone can jump to the remote. Settings already shows a big one.
-        if (phoneQr != null && nav.tab != Tab.Settings) {
-            Text("Phone", fontSize = 11.sp, color = Faint, modifier = Modifier.padding(end = 8.dp))
-            QrImage(phoneQr, 48.dp, pad = 3.dp, corner = 6.dp)
+        if (sync.running) SyncBadge(sync)
+    }
+    // Always-on QR code so a phone can jump to the remote. Settings already shows a big one.
+    if (showQr) {
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = ScreenPad)) {
+            QrImage(phoneQr, CornerQrSize, pad = 5.dp, corner = 8.dp)
         }
+    }
+    }
+}
+
+/** "Updating library 37%" with a thin bar under it. */
+@Composable
+fun SyncBadge(sync: CatalogSync.State) {
+    Column(horizontalAlignment = Alignment.End) {
+        Text("Updating library ${sync.percent}%", fontSize = 12.sp, color = Muted)
+        ProgressLine(sync.fraction, Modifier.padding(top = 4.dp).width(130.dp))
+    }
+}
+
+@Composable
+fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) {
+    Box(modifier.height(height).background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(height))) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).fillMaxHeight().background(Accent, RoundedCornerShape(height)))
     }
 }
 
@@ -616,5 +652,47 @@ suspend fun FocusRequester.tryFocus(delayMs: Long = 60) {
         requestFocus()
     } catch (e: Exception) {
         // target not composed yet
+    }
+}
+
+/**
+ * Layout for the movie and series pages. The top part (title, ratings, plot, buttons) never
+ * scrolls away. When focus moves into the lower part (More like this, episodes), the page slides
+ * up just enough to show it, and slides back down as soon as focus returns to the top.
+ */
+@Composable
+fun DetailsLayout(
+    topPadding: Dp,
+    top: @Composable ColumnScope.() -> Unit,
+    bottom: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    var lowerFocused by remember { mutableStateOf(false) }
+    // Where the lower part ends when the page isn't shifted.
+    var bottomEnd by remember { mutableStateOf(0.dp) }
+    val target = if (lowerFocused) (screenH - 24.dp - bottomEnd).coerceAtMost(0.dp) else 0.dp
+    val shift by animateDpAsState(target, animationSpec = tween(260), label = "details-shift")
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .wrapContentHeight(align = Alignment.Top, unbounded = true)
+            .offset { IntOffset(0, shift.roundToPx()) }
+            .padding(top = topPadding),
+    ) {
+        top()
+        if (bottom != null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { lowerFocused = it.hasFocus }
+                    .onGloballyPositioned { c ->
+                        val end = with(density) { (c.positionInRoot().y + c.size.height).toDp() }
+                        val v = end - shift
+                        // Ignore sub-pixel wobble while the page is sliding.
+                        if (kotlin.math.abs((v - bottomEnd).value) > 2f) bottomEnd = v
+                    },
+            ) { bottom() }
+        }
     }
 }

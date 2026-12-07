@@ -157,8 +157,11 @@ fun SyncScreen(app: CouchApp, state: CatalogSync.State) {
                 Spinner(52.dp)
                 Spacer(Modifier.height(26.dp))
                 Text("Building your library", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text(state.stage.ifBlank { "Starting" } + "…", fontSize = 16.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
-                Spacer(Modifier.height(18.dp))
+                Text(state.detail.ifBlank { "Starting" }, fontSize = 16.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
+                Spacer(Modifier.height(16.dp))
+                ProgressLine(state.fraction, Modifier.width(420.dp), height = 6.dp)
+                Text("${state.percent}%", fontSize = 13.sp, color = Faint, modifier = Modifier.padding(top = 6.dp))
+                Spacer(Modifier.height(14.dp))
                 Text(
                     "%,d movies   ·   %,d series   ·   %,d channels".format(state.movies, state.series, state.live),
                     fontSize = 15.sp,

@@ -157,9 +157,12 @@ class Repo(private val app: CouchApp) {
     suspend fun continueWatching(limit: Int = 20): List<Card> = withContext(Dispatchers.IO) {
         val seen = HashSet<String>()
         val out = mutableListOf<Card>()
+        val dismissed = app.prefs.continueDismissed
         for (p in app.db.progress().recent()) {
             if (!seen.add(p.itemId)) continue
-            if (p.finished) continue
+            if (p.finished || isWatched(p.positionMs, p.durationMs)) continue
+            // Removed by hand: stays hidden until you watch it again.
+            if (dismissed[p.itemId]?.let { p.updatedAt <= it } == true) continue
             if (!p.upNext && p.positionMs < 30_000) continue
             val pct = if (p.durationMs > 0) p.positionMs.toFloat() / p.durationMs else 0f
             out += Card(
@@ -174,6 +177,11 @@ class Repo(private val app: CouchApp) {
             if (out.size >= limit) break
         }
         out
+    }
+
+    /** Takes a title off Continue Watching. Watching it again brings it back. */
+    fun dismissContinue(itemId: String) {
+        app.prefs.continueDismissed = app.prefs.continueDismissed + (itemId to System.currentTimeMillis())
     }
 
     private val peekCache = HashMap<String, Peek>()
@@ -427,7 +435,7 @@ class Repo(private val app: CouchApp) {
     suspend fun saveProgress(req: PlayRequest, positionMs: Long, durationMs: Long) = withContext(Dispatchers.IO) {
         val key = req.progressKey ?: return@withContext
         if (durationMs <= 0 && positionMs <= 0) return@withContext
-        val finished = durationMs > 0 && positionMs >= durationMs * 0.92
+        val finished = isWatched(positionMs, durationMs)
         val now = System.currentTimeMillis()
         app.db.progress().upsert(
             Progress(
@@ -568,6 +576,13 @@ class Repo(private val app: CouchApp) {
 
     companion object {
         const val FAV_CAT = "__fav"
+
+        /**
+         * Counts as watched at 90%, or with 3 minutes or less to go, so end credits don't leave
+         * titles stuck in Continue Watching.
+         */
+        fun isWatched(positionMs: Long, durationMs: Long): Boolean =
+            durationMs > 0 && (positionMs >= durationMs * 0.90 || (durationMs >= 20 * 60_000L && durationMs - positionMs <= 3 * 60_000L))
 
         /** Home order: your lists first (Continue Watching, Plan to Watch, My List), then Discover, then the rest. */
         fun mergeHome(local: List<Row>, discover: List<Row>): List<Row> {

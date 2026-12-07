@@ -117,12 +117,34 @@ class Xtream(private val http: OkHttpClient, val creds: Creds) {
     }
 
     /** Saves a response straight to a file as fast as the network allows. Throws if the connection drops. */
-    fun downloadTo(file: java.io.File, action: String, extra: Map<String, String> = emptyMap()) {
+    /** onProgress gets (bytes so far, total size or -1 when the server doesn't say). */
+    fun downloadTo(
+        file: java.io.File,
+        action: String,
+        extra: Map<String, String> = emptyMap(),
+        onProgress: ((Long, Long) -> Unit)? = null,
+    ) {
         val part = java.io.File(file.path + ".part")
         open(action, extra).use { resp ->
             val body = resp.body ?: throw XtreamException("Empty answer from the server")
+            val size = body.contentLength()
             body.byteStream().use { input ->
-                part.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                part.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    var reported = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                        if (onProgress != null && total - reported >= 512 * 1024) {
+                            reported = total
+                            onProgress(total, size)
+                        }
+                    }
+                    onProgress?.invoke(total, size)
+                }
             }
         }
         file.delete()

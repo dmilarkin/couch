@@ -26,17 +26,17 @@ data class Shelf(
     val studioHint: Int = 0,
     /** Keep only titles with at least this Rotten Tomatoes score (needs an OMDb key). */
     val rtMin: Int = 0,
+    /** A theme row ("Heist Movies"): TMDB's keyword id is looked up by this name. */
+    val keyword: String? = null,
+    val keywordHint: Int = 0,
+    /** Seasonal rows only show in these months (Calendar.JANUARY = 0). */
+    val months: Set<Int>? = null,
 )
 
-/** A page to browse: a streaming service (Netflix...) or a genre (Horror...). */
+/** A genre page (Horror, Comedy...). */
 data class BrowseSource(
     val id: String,
     val title: String,
-    val isService: Boolean,
-    /** Names TMDB uses for the service, tried in order. */
-    val providerNames: List<String> = emptyList(),
-    /** Words in your provider's category names that mean this service ("NETFLIX MOVIES"). */
-    val keywords: List<String> = emptyList(),
     val movieGenre: Int = 0,
     val tvGenre: Int = 0,
     /** Matching genre in Couch's own tags (from category names and provider data). */
@@ -56,86 +56,152 @@ class Discover(private val app: CouchApp) {
     private fun best(minVotes: Int, vararg extra: Pair<String, String>): Map<String, String> =
         mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to minVotes.toString()) + extra
 
+    private fun popular(minVotes: Int, vararg extra: Pair<String, String>): Map<String, String> =
+        mapOf("sort_by" to "popularity.desc", "vote_count.gte" to minVotes.toString()) + extra
+
+    private fun decade(from: Int, minVotes: Int): Map<String, String> =
+        best(minVotes, "primary_release_date.gte" to "$from-01-01", "primary_release_date.lte" to "${from + 9}-12-31")
+
     val shelves: List<Shelf> = listOf(
+        // What's on now
         Shelf("trending-movies", "Trending Movies This Week", "movie", "trending/movie/week", pages = 4, ttlHours = 12),
         Shelf("trending-tv", "Trending Series This Week", "tv", "trending/tv/week", pages = 4, ttlHours = 12),
         Shelf(
-            "new-movies", "New Releases", "movie", "discover/movie",
-            mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "80", "primary_release_date.gte" to "{-200d}"),
-            ttlHours = 24,
+            "christmas", "Christmas Movies", "movie", "discover/movie", popular(100), pages = 6,
+            keyword = "christmas", keywordHint = 207317, months = setOf(Calendar.NOVEMBER, Calendar.DECEMBER),
         ),
+        Shelf("trending-today", "Trending Today", "movie", "trending/movie/day", pages = 3, ttlHours = 6),
+        Shelf("popular-movies", "Popular Movies Right Now", "movie", "movie/popular", pages = 5, ttlHours = 24),
+        Shelf("popular-tv", "Popular Series Right Now", "tv", "tv/popular", pages = 5, ttlHours = 24),
+        Shelf("new-movies", "New Releases", "movie", "discover/movie", popular(80, "primary_release_date.gte" to "{-200d}"), ttlHours = 24),
+        Shelf("new-tv", "New Series This Year", "tv", "discover/tv", popular(40, "first_air_date.gte" to "{-365d}"), ttlHours = 24),
+        Shelf("on-air", "New Episodes This Week", "tv", "tv/on_the_air", pages = 4, ttlHours = 24),
+        Shelf("best-year", "Best of the Past Year", "movie", "discover/movie", best(300, "primary_release_date.gte" to "{-365d}"), ttlHours = 48),
         Shelf("critics", "Critics' Favorites: Rotten Tomatoes 90%+", "movie", "movie/top_rated", pages = 8, ttlHours = 24 * 7, rtMin = 90),
+        Shelf("top-movies", "Top Rated Movies of All Time", "movie", "movie/top_rated", pages = 8, ttlHours = 24 * 7),
+        Shelf("top-tv", "Top Rated Series of All Time", "tv", "tv/top_rated", pages = 5),
+        Shelf("gems", "Hidden Gems", "movie", "discover/movie", best(150, "vote_count.lte" to "1500", "vote_average.gte" to "7.2"), pages = 5),
+
+        // Studios
         Shelf("a24", "Best of A24", "movie", "discover/movie", best(150), studio = "A24", studioHint = 41077),
         Shelf("neon", "Best of Neon", "movie", "discover/movie", best(100), studio = "NEON", studioHint = 90733),
         Shelf("ghibli", "Studio Ghibli", "movie", "discover/movie", best(100), studio = "Studio Ghibli", studioHint = 10342),
         Shelf("pixar", "Pixar", "movie", "discover/movie", best(300), studio = "Pixar", studioHint = 3),
+        Shelf("marvel", "Marvel Studios", "movie", "discover/movie", popular(300), studio = "Marvel Studios", studioHint = 420),
+        Shelf("dreamworks", "DreamWorks Animation", "movie", "discover/movie", best(300), studio = "DreamWorks Animation", studioHint = 521),
         Shelf("blumhouse", "Blumhouse Horror", "movie", "discover/movie", best(300), studio = "Blumhouse Productions", studioHint = 3172),
+        Shelf("focus", "Best of Focus Features", "movie", "discover/movie", best(300), studio = "Focus Features", studioHint = 10146),
+        Shelf("searchlight", "Best of Searchlight", "movie", "discover/movie", best(300), studio = "Searchlight Pictures", studioHint = 127929),
+
+        // Best of each genre
         Shelf("docs", "Best Documentaries", "movie", "discover/movie", best(300, "with_genres" to "99")),
         Shelf("horror", "Best Horror", "movie", "discover/movie", best(1500, "with_genres" to "27")),
         Shelf("scifi", "Best Sci-Fi", "movie", "discover/movie", best(2500, "with_genres" to "878")),
         Shelf("thriller", "Best Thrillers", "movie", "discover/movie", best(2500, "with_genres" to "53")),
+        Shelf("action", "Best Action", "movie", "discover/movie", best(4000, "with_genres" to "28")),
         Shelf("comedy", "Best Comedies", "movie", "discover/movie", best(2500, "with_genres" to "35")),
+        Shelf("crime", "Best Crime", "movie", "discover/movie", best(2500, "with_genres" to "80")),
+        Shelf("mystery", "Best Mysteries", "movie", "discover/movie", best(1500, "with_genres" to "9648")),
+        Shelf("drama", "Best Dramas", "movie", "discover/movie", best(5000, "with_genres" to "18")),
+        Shelf("adventure", "Best Adventure", "movie", "discover/movie", best(4000, "with_genres" to "12")),
+        Shelf("fantasy", "Best Fantasy", "movie", "discover/movie", best(2500, "with_genres" to "14")),
         Shelf("animation", "Best Animation", "movie", "discover/movie", best(1500, "with_genres" to "16")),
+        Shelf("family", "Best Family Movies", "movie", "discover/movie", best(1500, "with_genres" to "10751")),
         Shelf("romance", "Best Romance", "movie", "discover/movie", best(1500, "with_genres" to "10749")),
         Shelf("war", "Best War Movies", "movie", "discover/movie", best(800, "with_genres" to "10752")),
-        Shelf("classics", "Timeless Classics", "movie", "discover/movie", best(1500, "primary_release_date.lte" to "1979-12-31")),
-        Shelf("top-tv", "Top Rated Series", "tv", "tv/top_rated", pages = 5),
-        Shelf("docuseries", "Best Docuseries", "tv", "discover/tv", best(150, "with_genres" to "99")),
+        Shelf("history", "Best Historical Movies", "movie", "discover/movie", best(800, "with_genres" to "36")),
+        Shelf("western", "Best Westerns", "movie", "discover/movie", best(300, "with_genres" to "37")),
+        Shelf("music", "Best Music Movies", "movie", "discover/movie", best(500, "with_genres" to "10402")),
+
+        // Themes (TMDB keywords, looked up by name)
+        Shelf("true-story", "Based on a True Story", "movie", "discover/movie", best(1000), keyword = "based on true story", keywordHint = 9672),
+        Shelf("heist", "Heist Movies", "movie", "discover/movie", best(500), keyword = "heist", keywordHint = 10051),
+        Shelf("time-travel", "Time Travel", "movie", "discover/movie", best(500), keyword = "time travel", keywordHint = 4379),
+        Shelf("superhero", "Superheroes", "movie", "discover/movie", popular(1000), keyword = "superhero", keywordHint = 9715),
+        Shelf("serial-killer", "Serial Killer Thrillers", "movie", "discover/movie", best(500), keyword = "serial killer", keywordHint = 10714),
+        Shelf("dystopia", "Dystopian Futures", "movie", "discover/movie", best(500), keyword = "dystopia", keywordHint = 4565),
+        Shelf("zombie", "Zombies", "movie", "discover/movie", best(300), keyword = "zombie", keywordHint = 12377),
+        Shelf("coming-of-age", "Coming of Age", "movie", "discover/movie", best(500), keyword = "coming of age", keywordHint = 10683),
+        Shelf("sports", "Sports Movies", "movie", "discover/movie", best(300), keyword = "sports", keywordHint = 6075),
+
+        // Decades
+        Shelf("2010s", "Best of the 2010s", "movie", "discover/movie", decade(2010, 3000)),
+        Shelf("2000s", "Best of the 2000s", "movie", "discover/movie", decade(2000, 3000)),
+        Shelf("1990s", "Best of the 90s", "movie", "discover/movie", decade(1990, 2000)),
+        Shelf("1980s", "Best of the 80s", "movie", "discover/movie", decade(1980, 1500)),
+        Shelf("1970s", "Best of the 70s", "movie", "discover/movie", decade(1970, 800)),
+        Shelf("classics", "Timeless Classics", "movie", "discover/movie", best(800, "primary_release_date.lte" to "1969-12-31")),
+
+        // World cinema
+        Shelf("british", "Best British Movies", "movie", "discover/movie", best(1000, "with_origin_country" to "GB")),
+        Shelf("french", "Best French Cinema", "movie", "discover/movie", best(300, "with_original_language" to "fr")),
+        Shelf("korean", "Best Korean Movies", "movie", "discover/movie", best(300, "with_original_language" to "ko")),
+        Shelf("japanese", "Best Japanese Movies", "movie", "discover/movie", best(300, "with_original_language" to "ja")),
+        Shelf("spanish", "Best Spanish-Language Movies", "movie", "discover/movie", best(300, "with_original_language" to "es")),
+        Shelf("italian", "Best Italian Movies", "movie", "discover/movie", best(300, "with_original_language" to "it")),
+        Shelf("indian", "Best Indian Movies", "movie", "discover/movie", best(150, "with_original_language" to "hi")),
+
+        // Series
+        Shelf("miniseries", "Best Miniseries", "tv", "discover/tv", best(200, "with_type" to "2")),
+        Shelf("drama-tv", "Best Drama Series", "tv", "discover/tv", best(1000, "with_genres" to "18")),
         Shelf("crime-tv", "Gripping Crime Series", "tv", "discover/tv", best(500, "with_genres" to "80")),
+        Shelf("comedy-tv", "Best Comedy Series", "tv", "discover/tv", best(500, "with_genres" to "35")),
+        Shelf("scifi-tv", "Best Sci-Fi & Fantasy Series", "tv", "discover/tv", best(500, "with_genres" to "10765")),
+        Shelf("mystery-tv", "Best Mystery Series", "tv", "discover/tv", best(300, "with_genres" to "9648")),
+        Shelf("action-tv", "Best Action & Adventure Series", "tv", "discover/tv", best(500, "with_genres" to "10759")),
+        Shelf("docuseries", "Best Docuseries", "tv", "discover/tv", best(150, "with_genres" to "99")),
         Shelf("animated-tv", "Best Animated Series", "tv", "discover/tv", best(500, "with_genres" to "16")),
+        Shelf("anime-tv", "Best Anime", "tv", "discover/tv", best(200, "with_genres" to "16", "with_original_language" to "ja")),
+        Shelf("kdrama", "Best K-Dramas", "tv", "discover/tv", best(100, "with_genres" to "18", "with_original_language" to "ko")),
+        Shelf("british-tv", "Best British Series", "tv", "discover/tv", best(300, "with_origin_country" to "GB")),
+        Shelf("reality-tv", "Popular Reality TV", "tv", "discover/tv", popular(20, "with_genres" to "10764")),
+        Shelf("kids-tv", "Popular Kids' Series", "tv", "discover/tv", popular(30, "with_genres" to "10762")),
     )
+
+    /** The rows that apply today (seasonal ones only in season). */
+    fun activeShelves(): List<Shelf> {
+        val month = Calendar.getInstance().get(Calendar.MONTH)
+        return shelves.filter { it.months == null || month in it.months }
+    }
 
     fun shelf(id: String): Shelf? = shelves.firstOrNull { it.id == id }
 
-    // ---------------------------------------------------------------- services and genres
-
-    val services: List<BrowseSource> = listOf(
-        BrowseSource("netflix", "Netflix", true, listOf("Netflix"), listOf("NETFLIX", "NF", "NFLX")),
-        BrowseSource("prime", "Prime Video", true, listOf("Amazon Prime Video", "Prime Video"), listOf("AMAZON", "PRIME", "AMZN", "AMZ")),
-        BrowseSource("disney", "Disney+", true, listOf("Disney Plus", "Disney+"), listOf("DISNEY", "DSNP")),
-        BrowseSource("max", "Max", true, listOf("Max", "HBO Max"), listOf("HBO", "HMAX")),
-        BrowseSource("appletv", "Apple TV+", true, listOf("Apple TV Plus", "Apple TV+", "Apple TV"), listOf("APPLE", "ATVP")),
-        BrowseSource("hulu", "Hulu", true, listOf("Hulu"), listOf("HULU")),
-        BrowseSource("paramount", "Paramount+", true, listOf("Paramount Plus", "Paramount+", "Paramount Plus Premium"), listOf("PARAMOUNT", "PMTP")),
-        BrowseSource("peacock", "Peacock", true, listOf("Peacock Premium", "Peacock"), listOf("PEACOCK", "PCOK")),
-    )
+    // ---------------------------------------------------------------- genre pages
 
     val genres: List<BrowseSource> = listOf(
-        BrowseSource("g-action", "Action", false, movieGenre = 28, tvGenre = 10759, localGenre = "Action"),
-        BrowseSource("g-comedy", "Comedy", false, movieGenre = 35, tvGenre = 35, localGenre = "Comedy"),
-        BrowseSource("g-horror", "Horror", false, movieGenre = 27, localGenre = "Horror"),
-        BrowseSource("g-thriller", "Thriller", false, movieGenre = 53, localGenre = "Thriller"),
-        BrowseSource("g-scifi", "Sci-Fi", false, movieGenre = 878, tvGenre = 10765, localGenre = "Sci-Fi"),
-        BrowseSource("g-drama", "Drama", false, movieGenre = 18, tvGenre = 18, localGenre = "Drama"),
-        BrowseSource("g-crime", "Crime", false, movieGenre = 80, tvGenre = 80, localGenre = "Crime"),
-        BrowseSource("g-romance", "Romance", false, movieGenre = 10749, localGenre = "Romance"),
-        BrowseSource("g-animation", "Animation", false, movieGenre = 16, tvGenre = 16, localGenre = "Animation"),
-        BrowseSource("g-family", "Family", false, movieGenre = 10751, tvGenre = 10751, localGenre = "Family"),
-        BrowseSource("g-docs", "Documentary", false, movieGenre = 99, tvGenre = 99, localGenre = "Documentary"),
-        BrowseSource("g-fantasy", "Fantasy", false, movieGenre = 14, tvGenre = 10765, localGenre = "Fantasy"),
-        BrowseSource("g-mystery", "Mystery", false, movieGenre = 9648, tvGenre = 9648, localGenre = "Mystery"),
-        BrowseSource("g-adventure", "Adventure", false, movieGenre = 12, tvGenre = 10759, localGenre = "Adventure"),
-        BrowseSource("g-war", "War", false, movieGenre = 10752, tvGenre = 10768, localGenre = "War"),
-        BrowseSource("g-western", "Western", false, movieGenre = 37, tvGenre = 37, localGenre = "Western"),
-        BrowseSource("g-history", "History", false, movieGenre = 36, localGenre = "History"),
-        BrowseSource("g-music", "Music", false, movieGenre = 10402, localGenre = "Music"),
+        BrowseSource("g-action", "Action", movieGenre = 28, tvGenre = 10759, localGenre = "Action"),
+        BrowseSource("g-comedy", "Comedy", movieGenre = 35, tvGenre = 35, localGenre = "Comedy"),
+        BrowseSource("g-horror", "Horror", movieGenre = 27, localGenre = "Horror"),
+        BrowseSource("g-thriller", "Thriller", movieGenre = 53, localGenre = "Thriller"),
+        BrowseSource("g-scifi", "Sci-Fi", movieGenre = 878, tvGenre = 10765, localGenre = "Sci-Fi"),
+        BrowseSource("g-drama", "Drama", movieGenre = 18, tvGenre = 18, localGenre = "Drama"),
+        BrowseSource("g-crime", "Crime", movieGenre = 80, tvGenre = 80, localGenre = "Crime"),
+        BrowseSource("g-romance", "Romance", movieGenre = 10749, localGenre = "Romance"),
+        BrowseSource("g-animation", "Animation", movieGenre = 16, tvGenre = 16, localGenre = "Animation"),
+        BrowseSource("g-family", "Family", movieGenre = 10751, tvGenre = 10751, localGenre = "Family"),
+        BrowseSource("g-docs", "Documentary", movieGenre = 99, tvGenre = 99, localGenre = "Documentary"),
+        BrowseSource("g-fantasy", "Fantasy", movieGenre = 14, tvGenre = 10765, localGenre = "Fantasy"),
+        BrowseSource("g-mystery", "Mystery", movieGenre = 9648, tvGenre = 9648, localGenre = "Mystery"),
+        BrowseSource("g-adventure", "Adventure", movieGenre = 12, tvGenre = 10759, localGenre = "Adventure"),
+        BrowseSource("g-war", "War", movieGenre = 10752, tvGenre = 10768, localGenre = "War"),
+        BrowseSource("g-western", "Western", movieGenre = 37, tvGenre = 37, localGenre = "Western"),
+        BrowseSource("g-history", "History", movieGenre = 36, localGenre = "History"),
+        BrowseSource("g-music", "Music", movieGenre = 10402, localGenre = "Music"),
     )
 
-    fun source(id: String): BrowseSource? = (services + genres).firstOrNull { it.id == id }
-
-    /** Streaming catalogs differ by country; use the TV's region. */
-    val region: String get() = Locale.getDefault().country.takeIf { it.length == 2 }?.uppercase() ?: "US"
+    fun source(id: String): BrowseSource? = genres.firstOrNull { it.id == id }
 
     private val collections = HashMap<String, Pair<String, List<String>>>()
 
     /**
-     * Everything in your library for a service or genre, best first. kind is "movie" or "series",
-     * sort is "popular" or "top". TMDB's list comes first (what's popular on Netflix right now),
-     * then titles from your provider's own matching categories.
+     * Everything in your library for a genre, best first. kind is "movie" or "series", sort is
+     * "popular" or "top". With a TMDB key, TMDB's list for the genre comes first (matched to your
+     * library), then titles your provider files under that genre.
      */
     suspend fun collection(src: BrowseSource, kind: String, sort: String): List<String> = withContext(Dispatchers.IO) {
-        val key = "${src.id}|$kind|$sort|$region"
-        val stamp = libraryStamp()
+        val key = "${src.id}|$kind|$sort"
+        // The TMDB key is part of the stamp, so adding one refreshes the page.
+        val stamp = libraryStamp() + "|" + enabled
         synchronized(collections) { collections[key] }?.let { if (it.first == stamp) return@withContext it.second }
         val ids = ArrayList<String>()
         val groups = HashSet<String>()
@@ -149,66 +215,39 @@ class Discover(private val app: CouchApp) {
                 }
             }
         }
-        val order = if (sort == "top") Sort.Rating else Sort.Recent
-        val local: List<Item> = if (src.isService) {
-            val cats = app.db.categories().list(kind).filter { c ->
-                val toks = c.name.uppercase().split(Regex("[^A-Z0-9+]+"))
-                toks.any { t -> src.keywords.any { k -> t == k || t == "$k+" } }
+        if (src.localGenre != null) {
+            val order = if (sort == "top") Sort.Rating else Sort.Recent
+            app.repo.browse(Filter(kind, genre = src.localGenre, sort = order), 0, 400).forEach {
+                if (groups.add(it.groupKey)) ids += it.id
             }
-            cats.take(25).flatMap { c -> app.repo.browse(Filter(kind, categoryId = c.id, sort = order), 0, 200) }
-        } else if (src.localGenre != null) {
-            app.repo.browse(Filter(kind, genre = src.localGenre, sort = order), 0, 300)
-        } else {
-            emptyList()
         }
-        local.forEach { if (groups.add(it.groupKey)) ids += it.id }
-        synchronized(collections) { collections[key] = stamp to ids }
+        // Don't remember an empty page while the library is still loading.
+        if (ids.isNotEmpty() || !app.sync.state.value.running) synchronized(collections) { collections[key] = stamp to ids }
         ids
     }
 
-    private suspend fun collectionShelf(src: BrowseSource, kind: String, sort: String): Shelf? {
+    private fun collectionShelf(src: BrowseSource, kind: String, sort: String): Shelf? {
         val tv = kind == "series"
+        val g = if (tv) src.tvGenre else src.movieGenre
+        if (g == 0) return null
         val params = HashMap<String, String>()
         if (sort == "top") {
             params["sort_by"] = "vote_average.desc"
             params["vote_count.gte"] = if (tv) "150" else "300"
         } else {
             params["sort_by"] = "popularity.desc"
+            params["vote_count.gte"] = if (tv) "20" else "50"
         }
-        if (src.isService) {
-            val pid = providerId(src) ?: return null
-            params["with_watch_providers"] = pid.toString()
-            params["watch_region"] = region
-            params["with_watch_monetization_types"] = "flatrate"
-        } else {
-            val g = if (tv) src.tvGenre else src.movieGenre
-            if (g == 0) return null
-            params["with_genres"] = g.toString()
-        }
+        params["with_genres"] = g.toString()
         return Shelf(
-            id = "col-${src.id}-$kind-$sort-$region",
+            id = "col-${src.id}-$kind-$sort",
             title = src.title,
             type = if (tv) "tv" else "movie",
             path = if (tv) "discover/tv" else "discover/movie",
             params = params,
-            pages = 10,
-            ttlHours = 24,
+            pages = 15,
+            ttlHours = 48,
         )
-    }
-
-    /** TMDB's id for a streaming service in this region, looked up by name. */
-    private suspend fun providerId(src: BrowseSource): Int? {
-        val cacheId = "provider:$region:${src.id}"
-        app.db.cache().get(cacheId)?.let { c ->
-            if (System.currentTimeMillis() - c.savedAt < 30L * 24 * 3600_000) return c.json.toIntOrNull()
-        }
-        val res = app.meta.tmdb("watch/providers/movie", mapOf("watch_region" to region))?.optJSONArray("results") ?: return null
-        val list = (0 until res.length()).mapNotNull { res.optJSONObject(it) }
-        val found = src.providerNames.firstNotNullOfOrNull { n ->
-            list.filter { it.optString("provider_name").equals(n, ignoreCase = true) }.minByOrNull { it.optInt("display_priority", 999) }
-        }?.optInt("provider_id")
-        app.db.cache().put(CacheEntry(cacheId, found?.toString() ?: "", System.currentTimeMillis()))
-        return found
     }
 
     private fun libraryStamp() = "${app.sync.state.value.finishedAt}-${app.prefs.lastSync}"
@@ -217,8 +256,11 @@ class Discover(private val app: CouchApp) {
     suspend fun homeRows(): List<Row> {
         if (!enabled) return emptyList()
         val day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-        val rotating = shelves.filter { it.rtMin == 0 && !it.id.startsWith("trending") && it.id != "new-movies" }
-        val picks = listOfNotNull(shelf("trending-movies"), shelf("trending-tv")) +
+        val active = activeShelves()
+        val now = setOf("trending-movies", "trending-tv", "trending-today", "popular-movies", "popular-tv", "new-movies", "new-tv", "on-air")
+        val rotating = active.filter { it.rtMin == 0 && it.months == null && it.id !in now }
+        val seasonal = active.filter { it.months != null }
+        val picks = listOfNotNull(shelf("trending-movies"), shelf("trending-tv")) + seasonal +
             listOf(rotating[day % rotating.size], rotating[(day * 7 + 3) % rotating.size]).distinct()
         return picks.mapNotNull { s ->
             try {
@@ -277,6 +319,10 @@ class Discover(private val app: CouchApp) {
             val company = companyId(s.studio, s.studioHint) ?: return cached?.let { parseHits(it.json) } ?: emptyList()
             params["with_companies"] = company.toString()
         }
+        if (s.keyword != null) {
+            val kw = keywordId(s.keyword, s.keywordHint) ?: return cached?.let { parseHits(it.json) } ?: emptyList()
+            params["with_keywords"] = kw.toString()
+        }
         val out = ArrayList<Hit>()
         val arr = JSONArray()
         for (page in 1..s.pages) {
@@ -334,6 +380,27 @@ class Discover(private val app: CouchApp) {
                 val exact = (0 until res.length()).mapNotNull { res.optJSONObject(it) }
                     .filter { it.optString("name").equals(name, ignoreCase = true) }
                 id = (exact.firstOrNull { it.optString("origin_country") == "US" } ?: exact.firstOrNull())?.optInt("id")
+            }
+        }
+        val found = id ?: return null
+        app.db.cache().put(CacheEntry(cacheId, found.toString(), System.currentTimeMillis()))
+        return found
+    }
+
+    /** TMDB keyword ids, checked by name like the studios. */
+    private suspend fun keywordId(name: String, hint: Int): Int? {
+        val cacheId = "keyword:$name"
+        app.db.cache().get(cacheId)?.json?.toIntOrNull()?.let { return it }
+        var id: Int? = null
+        if (hint > 0) {
+            val o = app.meta.tmdb("keyword/$hint")
+            if (o != null && o.optString("name").equals(name, ignoreCase = true)) id = hint
+        }
+        if (id == null) {
+            val res = app.meta.tmdb("search/keyword", mapOf("query" to name))?.optJSONArray("results")
+            if (res != null) {
+                id = (0 until res.length()).mapNotNull { res.optJSONObject(it) }
+                    .firstOrNull { it.optString("name").equals(name, ignoreCase = true) }?.optInt("id")
             }
         }
         val found = id ?: return null

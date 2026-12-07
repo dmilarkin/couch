@@ -91,7 +91,7 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
 
     Column(Modifier.fillMaxSize().padding(top = TopBarHeight)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = ScreenPad, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(start = ScreenPad, end = ScreenPad + QrReserve, top = 10.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -128,7 +128,8 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
                             modifier = if (item.id == remembered) Modifier.focusRequester(firstFocus) else Modifier,
                             width = 118.dp,
                             badge = if (item.quality == "4K") "4K" else null,
-                            subcaption = app.repo.subtitleOf(item),
+                            subcaption = item.lang,
+                            year = item.year,
                             onFocus = { nav.focusMemory[memoryKey] = item.id },
                             onClick = { nav.open(item.id) },
                         )

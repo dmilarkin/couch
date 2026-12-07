@@ -77,7 +77,7 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
     }
 
     Column(Modifier.fillMaxSize().padding(top = TopBarHeight + 8.dp)) {
-        Row(Modifier.padding(horizontal = ScreenPad), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = ScreenPad, end = ScreenPad + QrReserve), verticalAlignment = Alignment.CenterVertically) {
             TvTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -93,7 +93,7 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
             val host = app.remoteHost()
             if (host != null) {
                 Text(
-                    "Typing is easier on your phone: open $host",
+                    "Typing is easier on your phone: scan the code in the corner, or open $host",
                     fontSize = 12.sp,
                     color = Faint,
                     modifier = Modifier.padding(start = 24.dp),

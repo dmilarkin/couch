@@ -17,6 +17,7 @@ import fi.iki.elonen.NanoHTTPD.Response
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import app.couch.tv.data.KeepAlive
 
 /**
  * Tiny web server running on the TV. Your iPhone opens it (via the QR code) for setup,
@@ -60,6 +61,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/favorite" -> json(JSONObject().put("favorite", runBlocking { app.repo.toggleFavorite(body.optString("id")) }))
             "/api/plan" -> json(JSONObject().put("planned", runBlocking { app.repo.togglePlanned(body.optString("id")) }))
             "/api/discover" -> json(discover(q("id")))
+            "/api/continue/remove" -> json(continueRemove(body))
             "/api/collection" -> json(collection(q("id") ?: "", q("kind") ?: "movie", q("sort") ?: "popular", q("offset")?.toIntOrNull() ?: 0))
             "/api/sync" -> {
                 app.sync.start()
@@ -131,6 +133,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         .put("progress", c.progress?.toDouble() ?: JSONObject.NULL)
         .put("episodeId", c.resume?.episodeId ?: JSONObject.NULL)
         .put("resume", c.resume != null)
+        .put("year", c.item?.year ?: 0)
+        .put("lang", c.item?.lang ?: JSONObject.NULL)
 
     private fun arr(list: List<JSONObject>) = JSONArray().also { a -> list.forEach { a.put(it) } }
 
@@ -158,6 +162,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                 JSONObject()
                     .put("running", sync.running)
                     .put("stage", sync.stage)
+                    .put("detail", sync.detail)
+                    .put("percent", sync.percent)
                     .put("movies", sync.movies)
                     .put("series", sync.series)
                     .put("live", sync.live)
@@ -180,7 +186,9 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("autoplayNext", cfg.autoplayNext)
                     .put("showAdult", cfg.showAdult)
                     .put("filterChosen", cfg.filterChosen)
-                    .put("discover", app.discover.enabled),
+                    .put("discover", app.discover.enabled)
+                    .put("keyCheck", app.prefs.keyCheck)
+                    .put("keyCheckAt", app.prefs.keyCheckAt),
             )
             .put(
                 "nowPlaying",
@@ -237,6 +245,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             )
         }
         if (b.has("osUser") || b.has("osPass")) app.prefs.osToken = null
+        // Check new keys right away so the phone can show whether they work.
+        if (listOf("tmdbKey", "omdbKey", "osKey", "osUser", "osPass").any { b.has(it) }) KeepAlive.run(app, force = true)
         if (adultBefore != app.prefs.config.value.showAdult) app.sync.start()
         return json(JSONObject().put("ok", true).put("state", state()))
     }
@@ -388,10 +398,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         if (id == null) {
             JSONObject()
                 .put("enabled", app.discover.enabled)
-                .put("region", app.discover.region)
-                .put("services", arr(app.discover.services.map { JSONObject().put("id", it.id).put("title", it.title) }))
                 .put("genres", arr(app.discover.genres.map { JSONObject().put("id", it.id).put("title", it.title) }))
-                .put("shelves", arr(app.discover.shelves.map { JSONObject().put("id", it.id).put("title", it.title) }))
+                .put("shelves", arr(app.discover.activeShelves().map { JSONObject().put("id", it.id).put("title", it.title) }))
         } else {
             val shelf = app.discover.shelf(id)
             val row = shelf?.let {
@@ -408,14 +416,24 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         }
     }
 
-    /** A service or genre page, 60 titles at a time. */
+    /** Takes a title off Continue Watching (it comes back if you watch it again). */
+    private fun continueRemove(body: JSONObject): JSONObject = runBlocking {
+        val id = body.optString("id")
+        if (id.isBlank()) return@runBlocking err("Missing id")
+        app.repo.dismissContinue(id)
+        app.bus.refreshHome()
+        JSONObject().put("ok", true)
+    }
+
+    /** A genre page, 60 titles at a time. */
     private fun collection(id: String, kind: String, sort: String, offset: Int): JSONObject = runBlocking {
         val src = app.discover.source(id) ?: return@runBlocking err("Not found")
         val ids = app.discover.collection(src, kind, sort)
         val page = app.repo.itemsInOrder(ids.drop(offset).take(60))
         JSONObject()
             .put("title", src.title)
-            .put("service", src.isService)
+            .put("tmdb", app.discover.enabled)
+            .put("syncing", app.sync.state.value.running)
             .put("total", ids.size)
             .put("items", arr(page.map(::itemJson)))
             .put("more", offset + 60 < ids.size)

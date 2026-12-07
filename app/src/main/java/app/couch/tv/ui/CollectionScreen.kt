@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +31,7 @@ import androidx.tv.material3.Text
 import app.couch.tv.CouchApp
 import app.couch.tv.data.Item
 
-/** A streaming service (Netflix...) or a genre (Horror...): everything in your library for it. */
+/** A genre page (Horror, Comedy...): everything in your library for it. */
 @Composable
 fun CollectionScreen(app: CouchApp, nav: Nav, sourceId: String) {
     val src = app.discover.source(sourceId)
@@ -43,12 +44,15 @@ fun CollectionScreen(app: CouchApp, nav: Nav, sourceId: String) {
     val key = "col-$sourceId-$kind-$sort"
     var items by remember { mutableStateOf<List<Item>?>(nav.collectionItems[key]) }
     val memory = remember(key) { nav.focusMemory[key] }
+    val sync by app.sync.state.collectAsState()
+    val cfg by app.prefs.config.collectAsState()
     val restore = remember { FocusRequester() }
 
-    LaunchedEffect(kind, sort) {
+    // Reloads when the library finishes updating or a TMDB key is added.
+    LaunchedEffect(kind, sort, sync.finishedAt, cfg.tmdbKey.isNotBlank()) {
         nav.collectionKind[sourceId] = kind
         nav.collectionSort[sourceId] = sort
-        val cached = nav.collectionItems[key]
+        val cached = nav.collectionItems[key]?.takeIf { it.isNotEmpty() }
         items = cached
         if (cached == null) {
             val list = try {
@@ -57,7 +61,7 @@ fun CollectionScreen(app: CouchApp, nav: Nav, sourceId: String) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 emptyList()
             }
-            nav.collectionItems[key] = list
+            if (list.isNotEmpty()) nav.collectionItems[key] = list
             items = list
         }
         // Back from a title: return to it. First visit: start on the first poster.
@@ -79,13 +83,9 @@ fun CollectionScreen(app: CouchApp, nav: Nav, sourceId: String) {
             Spacer(Modifier.weight(1f))
             items?.let { Text("${it.size} titles", fontSize = 12.sp, color = Muted) }
         }
-        if (src.isService) {
+        if (!app.discover.enabled) {
             Text(
-                if (app.discover.enabled) {
-                    "On ${src.title} in ${app.discover.region} right now (availability by JustWatch, via TMDB), plus your provider's ${src.title} categories."
-                } else {
-                    "From your provider's ${src.title} categories. Add a TMDB key on your phone to also see what's on ${src.title} right now."
-                },
+                "Showing titles your provider files under ${src.title}. Add a free TMDB key on your phone to match far more of your library.",
                 fontSize = 12.sp,
                 color = Faint,
                 modifier = Modifier.padding(start = ScreenPad, top = 8.dp),
@@ -97,10 +97,10 @@ fun CollectionScreen(app: CouchApp, nav: Nav, sourceId: String) {
             list == null -> Centered { Spinner() }
             list.isEmpty() -> MessageBox(
                 "Nothing here yet",
-                if (src.isService && !app.discover.enabled) {
-                    "Your provider has no ${src.title} category. Add a free TMDB key from your phone to match titles that are on ${src.title}."
-                } else {
-                    "None of these are in your library. Try ${if (kind == "movie") "Series" else "Movies"}."
+                when {
+                    sync.running -> "Your library is still updating (${sync.percent}%). This page fills in when it's done."
+                    !app.discover.enabled -> "Your provider doesn't tag titles by genre. Add a free TMDB key from your phone and this page fills in."
+                    else -> "None of these are in your library. Try ${if (kind == "movie") "Series" else "Movies"}."
                 },
             )
             else -> LazyVerticalGrid(
@@ -120,7 +120,8 @@ fun CollectionScreen(app: CouchApp, nav: Nav, sourceId: String) {
                             modifier = if (target) Modifier.focusRequester(restore) else Modifier,
                             width = 118.dp,
                             badge = if (item.quality == "4K") "4K" else null,
-                            subcaption = app.repo.subtitleOf(item),
+                            subcaption = item.lang,
+                            year = item.year,
                             onFocus = { nav.focusMemory[key] = item.id },
                             onClick = { nav.open(item.id) },
                         )

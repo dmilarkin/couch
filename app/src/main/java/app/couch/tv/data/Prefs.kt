@@ -171,6 +171,33 @@ class Prefs(ctx: Context) {
         return true
     }
 
+    /** Titles taken off Continue Watching, with when. Watching one again brings it back. */
+    var continueDismissed: Map<String, Long>
+        get() = try {
+            val o = JSONObject(sp.getString("cwDismissed", null) ?: "{}")
+            o.keys().asSequence().associateWith { o.optLong(it) }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        set(v) {
+            val o = JSONObject()
+            v.entries.sortedByDescending { it.value }.take(300).forEach { o.put(it.key, it.value) }
+            sp.edit().putString("cwDismissed", o.toString()).apply()
+        }
+
+    /** When the API keys were last used to keep them active, and what happened. */
+    var keyCheckAt: Long
+        get() = sp.getLong("keyCheckAt", 0L)
+        set(v) {
+            sp.edit().putLong("keyCheckAt", v).apply()
+        }
+
+    var keyCheck: String
+        get() = sp.getString("keyCheck", "") ?: ""
+        set(v) {
+            sp.edit().putString("keyCheck", v).apply()
+        }
+
     /** Short secret embedded in the QR code so only your phone can control the TV. */
     val remoteToken: String by lazy {
         sp.getString("remoteToken", null) ?: run {

@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.couch.tv.CouchApp
 import app.couch.tv.data.Row as DataRow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
  * Discover: trending lists, studios (A24, Neon, Ghibli...), best-of-genre and critics' picks,
@@ -36,26 +39,34 @@ import app.couch.tv.data.Row as DataRow
 @Composable
 fun DiscoverScreen(app: CouchApp, nav: Nav) {
     val sync by app.sync.state.collectAsState()
+    val cfg by app.prefs.config.collectAsState()
     var rows by remember { mutableStateOf(nav.discoverRows ?: emptyList()) }
     var loading by remember { mutableStateOf(false) }
     val restore = remember { FocusRequester() }
     val memory = remember { nav.focusMemory["discover"] }
 
-    LaunchedEffect(sync.finishedAt) {
+    LaunchedEffect(sync.finishedAt, cfg.tmdbKey.isNotBlank()) {
         if (!app.discover.enabled) return@LaunchedEffect
         if (nav.discoverRows != null && rows.isNotEmpty()) return@LaunchedEffect
         loading = true
         val out = ArrayList<DataRow>()
-        // Rows appear one by one as they're matched against your library.
-        for (s in app.discover.shelves) {
-            val r = try {
-                app.discover.row(s)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                null
+        // Rows appear in order as they're matched against your library, four lists at a time.
+        for (chunk in app.discover.activeShelves().chunked(4)) {
+            val found = coroutineScope {
+                chunk.map { s ->
+                    async {
+                        try {
+                            app.discover.row(s)
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            null
+                        }
+                    }
+                }.awaitAll()
             }
-            if (r != null) {
-                out += r
+            val add = found.filterNotNull()
+            if (add.isNotEmpty()) {
+                out += add
                 rows = out.toList()
             }
         }
@@ -66,16 +77,11 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().padding(top = TopBarHeight + 12.dp),
+            Modifier.fillMaxSize().padding(top = TopBarHeight + QrOverhang),
             state = nav.list("discover"),
             contentPadding = PaddingValues(bottom = 40.dp),
         ) {
-            // Browse by streaming service or by genre: each opens a full page.
-            item(key = "services") {
-                ChipRow("Streaming services", app.discover.services.map { it.id to it.title }, nav.list("chips-services")) { id ->
-                    nav.push(Screen.Collection(id))
-                }
-            }
+            // Browse by genre: each opens a full page.
             item(key = "genres") {
                 ChipRow("Genres", app.discover.genres.map { it.id to it.title }, nav.list("chips-genres")) { id ->
                     nav.push(Screen.Collection(id))
@@ -84,8 +90,8 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
             if (!app.discover.enabled) {
                 item(key = "nokey") {
                     Text(
-                        "Add a free TMDB key in the phone remote's Settings to unlock trending lists, Best of A24, Best Horror and more " +
-                            "below, and to see what's on each streaming service right now.",
+                        "Add a free TMDB key in the phone remote's Settings to unlock trending lists, Best of A24, Best Horror and " +
+                            "dozens more rows below, and to fill the genre pages.",
                         fontSize = 14.sp,
                         color = Muted,
                         modifier = Modifier.padding(horizontal = ScreenPad, vertical = 16.dp).width(760.dp),
@@ -122,7 +128,7 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
     }
 }
 
-/** A labelled row of small buttons, e.g. Netflix, Prime Video, Disney+... */
+/** A labelled row of small buttons, e.g. Action, Comedy, Horror... */
 @Composable
 private fun ChipRow(title: String, chips: List<Pair<String, String>>, state: LazyListState, onClick: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {

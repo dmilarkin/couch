@@ -95,6 +95,33 @@ class SubtitleService(private val app: CouchApp) {
         }
     }
 
+    /**
+     * Touches the API with your key (and signs in with your account if you added one), which keeps
+     * both active. Returns "OK" or a short problem description, or null if the key is rejected.
+     */
+    fun ping(): String? {
+        val key = app.prefs.config.value.osKey.trim()
+        if (key.isEmpty()) return null
+        return try {
+            val cfg = app.prefs.config.value
+            if (cfg.osUser.isNotBlank() && cfg.osPass.isNotBlank()) {
+                // Force a fresh sign-in so the account counts as used too.
+                app.prefs.osToken = null
+                val tok = token(key) ?: return "key OK, but the username or password was rejected"
+                val req = Request.Builder().url("$base/infos/user")
+                    .header("Api-Key", key).header("Authorization", "Bearer $tok")
+                    .header("User-Agent", agent).header("Accept", "application/json").build()
+                app.http.newCall(req).execute().use { r -> if (r.isSuccessful) "OK" else null }
+            } else {
+                val req = Request.Builder().url("$base/infos/formats")
+                    .header("Api-Key", key).header("User-Agent", agent).header("Accept", "application/json").build()
+                app.http.newCall(req).execute().use { r -> if (r.isSuccessful) "OK" else null }
+            }
+        } catch (e: Exception) {
+            "couldn't reach the server"
+        }
+    }
+
     suspend fun download(fileId: Long): File = withContext(Dispatchers.IO) {
         val key = app.prefs.config.value.osKey.trim()
         val tok = token(key)

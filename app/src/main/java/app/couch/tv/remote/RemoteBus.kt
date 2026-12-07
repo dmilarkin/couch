@@ -37,6 +37,14 @@ class RemoteBus {
     @Volatile
     var pendingAt: Long = 0L
 
+    private val _homeVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Bumped when the phone changes something on the home screen (e.g. Continue Watching). */
+    val homeVersion: kotlinx.coroutines.flow.StateFlow<Int> = _homeVersion
+
+    fun refreshHome() {
+        _homeVersion.value = _homeVersion.value + 1
+    }
+
     fun send(c: RemoteCommand) {
         _commands.tryEmit(c)
     }

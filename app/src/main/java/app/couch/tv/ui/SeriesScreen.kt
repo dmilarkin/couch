@@ -117,8 +117,9 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(meta?.backdrop ?: info.backdrop ?: item.backdrop ?: info.poster ?: item.poster)
-        LazyColumn(Modifier.fillMaxSize(), state = nav.list("series-$id"), contentPadding = PaddingValues(top = 64.dp, bottom = 40.dp)) {
-            item {
+        DetailsLayout(
+            topPadding = 52.dp,
+            top = {
                 Column(Modifier.padding(horizontal = ScreenPad).width(620.dp)) {
                     Text(item.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp)
                     Spacer(Modifier.height(8.dp))
@@ -132,14 +133,23 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     )
                     RatingsLine(item.rating, info.rating, meta)
                     Spacer(Modifier.height(12.dp))
-                    val plot = focusedEp?.plot ?: meta?.overview ?: info.plot ?: item.plot
+                    val ep = focusedEp
+                    if (ep != null) {
+                        Text(
+                            "S${ep.season} E${ep.number}  ·  ${ep.title}",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    val plot = ep?.plot ?: meta?.overview ?: info.plot ?: item.plot
                     if (plot != null) {
-                        Text(plot, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
+                        Text(plot, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
                     }
                 }
-            }
-            item {
-                Row(Modifier.padding(start = ScreenPad, top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.padding(start = ScreenPad, top = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val r = details.resume
                     if (r != null) {
                         val label = if (r.positionMs > 0) "▶  ${r.label} · ${formatTime(r.positionMs)}" else "▶  ${r.label}"
@@ -157,10 +167,8 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     val trailer = info.trailer
                     if (!trailer.isNullOrBlank()) ActionButton("Trailer") { openTrailer(ctx, trailer) }
                 }
-            }
-            if (details.versions.size > 1) {
-                item {
-                    Column(Modifier.padding(start = ScreenPad, top = 20.dp)) {
+                if (details.versions.size > 1) {
+                    Column(Modifier.padding(start = ScreenPad, top = 18.dp)) {
                         Text("Version", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(details.versions, key = { it.id }) { v ->
@@ -171,11 +179,11 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                         }
                     }
                 }
-            }
-            if (seasons.size > 1) {
-                item {
+            },
+            bottom = {
+                if (seasons.size > 1) {
                     LazyRow(
-                        Modifier.padding(top = 24.dp),
+                        Modifier.padding(top = 22.dp),
                         contentPadding = PaddingValues(horizontal = ScreenPad),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -189,9 +197,7 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                         }
                     }
                 }
-            }
-            if (current != null) {
-                item {
+                if (current != null) {
                     val epState = nav.list("eps-$id-${current.number}")
                     LaunchedEffect(current.number) {
                         // First visit: start the row at the episode you're up to.
@@ -202,7 +208,7 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     }
                     LazyRow(
                         state = epState,
-                        modifier = Modifier.padding(top = 18.dp),
+                        modifier = Modifier.padding(top = 16.dp),
                         contentPadding = PaddingValues(horizontal = ScreenPad),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -219,8 +225,8 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                         }
                     }
                 }
-            }
-        }
+            },
+        )
     }
 }
 
