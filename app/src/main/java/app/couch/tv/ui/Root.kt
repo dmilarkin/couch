@@ -51,6 +51,7 @@ fun CouchRoot(app: CouchApp) {
                     is Screen.Show -> key(s.id) { SeriesScreen(app, nav, s.id) }
                     is Screen.Player -> key(s.req) { PlayerScreen(app, nav, s.req) }
                     Screen.LibraryFilter -> LibraryFilterScreen(app, nav)
+                    is Screen.Collection -> key(s.id) { CollectionScreen(app, nav, s.id) }
                 }
             }
         }
@@ -70,6 +71,9 @@ fun MainScreen(app: CouchApp, nav: Nav, syncing: Boolean) {
             Tab.Search -> SearchScreen(app, nav)
             Tab.Settings -> SettingsScreen(app, nav)
         }
-        TopBar(nav, syncing)
+        val cfg by app.prefs.config.collectAsState()
+        // Recomputed when settings change (e.g. pairing switched on), and on each tab switch.
+        val qr = remember(cfg.requirePairing, nav.tab) { app.quickQrUrl() }
+        TopBar(nav, syncing, qr)
     }
 }

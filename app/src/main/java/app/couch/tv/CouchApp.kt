@@ -112,6 +112,15 @@ class CouchApp : Application(), ImageLoaderFactory {
         return "http://$ip:${s.listeningPort}/?t=${prefs.remoteToken}"
     }
 
+    /**
+     * What the small QR code in the corner holds: just the address (short, so it scans from the couch),
+     * or the full pairing link when "Phones need the QR code" is on.
+     */
+    fun quickQrUrl(): String? {
+        val host = remoteHost() ?: return null
+        return if (prefs.config.value.requirePairing) remoteUrl() else "http://$host/"
+    }
+
     fun remoteHost(): String? {
         val ip = NetUtil.localIp() ?: return null
         val s = server ?: return null

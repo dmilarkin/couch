@@ -60,6 +60,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/favorite" -> json(JSONObject().put("favorite", runBlocking { app.repo.toggleFavorite(body.optString("id")) }))
             "/api/plan" -> json(JSONObject().put("planned", runBlocking { app.repo.togglePlanned(body.optString("id")) }))
             "/api/discover" -> json(discover(q("id")))
+            "/api/collection" -> json(collection(q("id") ?: "", q("kind") ?: "movie", q("sort") ?: "popular", q("offset")?.toIntOrNull() ?: 0))
             "/api/sync" -> {
                 app.sync.start()
                 json(JSONObject().put("ok", true))
@@ -387,6 +388,9 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         if (id == null) {
             JSONObject()
                 .put("enabled", app.discover.enabled)
+                .put("region", app.discover.region)
+                .put("services", arr(app.discover.services.map { JSONObject().put("id", it.id).put("title", it.title) }))
+                .put("genres", arr(app.discover.genres.map { JSONObject().put("id", it.id).put("title", it.title) }))
                 .put("shelves", arr(app.discover.shelves.map { JSONObject().put("id", it.id).put("title", it.title) }))
         } else {
             val shelf = app.discover.shelf(id)
@@ -402,6 +406,19 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                 if (row == null) JSONObject.NULL else JSONObject().put("key", row.key).put("title", row.title).put("cards", arr(row.cards.map(::cardJson))),
             )
         }
+    }
+
+    /** A service or genre page, 60 titles at a time. */
+    private fun collection(id: String, kind: String, sort: String, offset: Int): JSONObject = runBlocking {
+        val src = app.discover.source(id) ?: return@runBlocking err("Not found")
+        val ids = app.discover.collection(src, kind, sort)
+        val page = app.repo.itemsInOrder(ids.drop(offset).take(60))
+        JSONObject()
+            .put("title", src.title)
+            .put("service", src.isService)
+            .put("total", ids.size)
+            .put("items", arr(page.map(::itemJson)))
+            .put("more", offset + 60 < ids.size)
     }
 
     private fun filter(): JSONObject = runBlocking {

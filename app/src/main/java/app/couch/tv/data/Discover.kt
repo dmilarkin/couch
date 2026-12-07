@@ -28,6 +28,21 @@ data class Shelf(
     val rtMin: Int = 0,
 )
 
+/** A page to browse: a streaming service (Netflix...) or a genre (Horror...). */
+data class BrowseSource(
+    val id: String,
+    val title: String,
+    val isService: Boolean,
+    /** Names TMDB uses for the service, tried in order. */
+    val providerNames: List<String> = emptyList(),
+    /** Words in your provider's category names that mean this service ("NETFLIX MOVIES"). */
+    val keywords: List<String> = emptyList(),
+    val movieGenre: Int = 0,
+    val tvGenre: Int = 0,
+    /** Matching genre in Couch's own tags (from category names and provider data). */
+    val localGenre: String? = null,
+)
+
 /**
  * Discover: trending lists, studio collections, best-of-genre and critics' picks. The lists come
  * from TMDB and change on their own (trending is weekly, "best of" follows the votes). Only titles
@@ -71,6 +86,132 @@ class Discover(private val app: CouchApp) {
     )
 
     fun shelf(id: String): Shelf? = shelves.firstOrNull { it.id == id }
+
+    // ---------------------------------------------------------------- services and genres
+
+    val services: List<BrowseSource> = listOf(
+        BrowseSource("netflix", "Netflix", true, listOf("Netflix"), listOf("NETFLIX", "NF", "NFLX")),
+        BrowseSource("prime", "Prime Video", true, listOf("Amazon Prime Video", "Prime Video"), listOf("AMAZON", "PRIME", "AMZN", "AMZ")),
+        BrowseSource("disney", "Disney+", true, listOf("Disney Plus", "Disney+"), listOf("DISNEY", "DSNP")),
+        BrowseSource("max", "Max", true, listOf("Max", "HBO Max"), listOf("HBO", "HMAX")),
+        BrowseSource("appletv", "Apple TV+", true, listOf("Apple TV Plus", "Apple TV+", "Apple TV"), listOf("APPLE", "ATVP")),
+        BrowseSource("hulu", "Hulu", true, listOf("Hulu"), listOf("HULU")),
+        BrowseSource("paramount", "Paramount+", true, listOf("Paramount Plus", "Paramount+", "Paramount Plus Premium"), listOf("PARAMOUNT", "PMTP")),
+        BrowseSource("peacock", "Peacock", true, listOf("Peacock Premium", "Peacock"), listOf("PEACOCK", "PCOK")),
+    )
+
+    val genres: List<BrowseSource> = listOf(
+        BrowseSource("g-action", "Action", false, movieGenre = 28, tvGenre = 10759, localGenre = "Action"),
+        BrowseSource("g-comedy", "Comedy", false, movieGenre = 35, tvGenre = 35, localGenre = "Comedy"),
+        BrowseSource("g-horror", "Horror", false, movieGenre = 27, localGenre = "Horror"),
+        BrowseSource("g-thriller", "Thriller", false, movieGenre = 53, localGenre = "Thriller"),
+        BrowseSource("g-scifi", "Sci-Fi", false, movieGenre = 878, tvGenre = 10765, localGenre = "Sci-Fi"),
+        BrowseSource("g-drama", "Drama", false, movieGenre = 18, tvGenre = 18, localGenre = "Drama"),
+        BrowseSource("g-crime", "Crime", false, movieGenre = 80, tvGenre = 80, localGenre = "Crime"),
+        BrowseSource("g-romance", "Romance", false, movieGenre = 10749, localGenre = "Romance"),
+        BrowseSource("g-animation", "Animation", false, movieGenre = 16, tvGenre = 16, localGenre = "Animation"),
+        BrowseSource("g-family", "Family", false, movieGenre = 10751, tvGenre = 10751, localGenre = "Family"),
+        BrowseSource("g-docs", "Documentary", false, movieGenre = 99, tvGenre = 99, localGenre = "Documentary"),
+        BrowseSource("g-fantasy", "Fantasy", false, movieGenre = 14, tvGenre = 10765, localGenre = "Fantasy"),
+        BrowseSource("g-mystery", "Mystery", false, movieGenre = 9648, tvGenre = 9648, localGenre = "Mystery"),
+        BrowseSource("g-adventure", "Adventure", false, movieGenre = 12, tvGenre = 10759, localGenre = "Adventure"),
+        BrowseSource("g-war", "War", false, movieGenre = 10752, tvGenre = 10768, localGenre = "War"),
+        BrowseSource("g-western", "Western", false, movieGenre = 37, tvGenre = 37, localGenre = "Western"),
+        BrowseSource("g-history", "History", false, movieGenre = 36, localGenre = "History"),
+        BrowseSource("g-music", "Music", false, movieGenre = 10402, localGenre = "Music"),
+    )
+
+    fun source(id: String): BrowseSource? = (services + genres).firstOrNull { it.id == id }
+
+    /** Streaming catalogs differ by country; use the TV's region. */
+    val region: String get() = Locale.getDefault().country.takeIf { it.length == 2 }?.uppercase() ?: "US"
+
+    private val collections = HashMap<String, Pair<String, List<String>>>()
+
+    /**
+     * Everything in your library for a service or genre, best first. kind is "movie" or "series",
+     * sort is "popular" or "top". TMDB's list comes first (what's popular on Netflix right now),
+     * then titles from your provider's own matching categories.
+     */
+    suspend fun collection(src: BrowseSource, kind: String, sort: String): List<String> = withContext(Dispatchers.IO) {
+        val key = "${src.id}|$kind|$sort|$region"
+        val stamp = libraryStamp()
+        synchronized(collections) { collections[key] }?.let { if (it.first == stamp) return@withContext it.second }
+        val ids = ArrayList<String>()
+        val groups = HashSet<String>()
+        if (enabled) {
+            val shelf = collectionShelf(src, kind, sort)
+            if (shelf != null) {
+                val idx = index(kind)
+                for (h in hits(shelf)) {
+                    val m = match(idx, h) ?: continue
+                    if (groups.add(m.groupKey)) ids += m.id
+                }
+            }
+        }
+        val order = if (sort == "top") Sort.Rating else Sort.Recent
+        val local: List<Item> = if (src.isService) {
+            val cats = app.db.categories().list(kind).filter { c ->
+                val toks = c.name.uppercase().split(Regex("[^A-Z0-9+]+"))
+                toks.any { t -> src.keywords.any { k -> t == k || t == "$k+" } }
+            }
+            cats.take(25).flatMap { c -> app.repo.browse(Filter(kind, categoryId = c.id, sort = order), 0, 200) }
+        } else if (src.localGenre != null) {
+            app.repo.browse(Filter(kind, genre = src.localGenre, sort = order), 0, 300)
+        } else {
+            emptyList()
+        }
+        local.forEach { if (groups.add(it.groupKey)) ids += it.id }
+        synchronized(collections) { collections[key] = stamp to ids }
+        ids
+    }
+
+    private suspend fun collectionShelf(src: BrowseSource, kind: String, sort: String): Shelf? {
+        val tv = kind == "series"
+        val params = HashMap<String, String>()
+        if (sort == "top") {
+            params["sort_by"] = "vote_average.desc"
+            params["vote_count.gte"] = if (tv) "150" else "300"
+        } else {
+            params["sort_by"] = "popularity.desc"
+        }
+        if (src.isService) {
+            val pid = providerId(src) ?: return null
+            params["with_watch_providers"] = pid.toString()
+            params["watch_region"] = region
+            params["with_watch_monetization_types"] = "flatrate"
+        } else {
+            val g = if (tv) src.tvGenre else src.movieGenre
+            if (g == 0) return null
+            params["with_genres"] = g.toString()
+        }
+        return Shelf(
+            id = "col-${src.id}-$kind-$sort-$region",
+            title = src.title,
+            type = if (tv) "tv" else "movie",
+            path = if (tv) "discover/tv" else "discover/movie",
+            params = params,
+            pages = 10,
+            ttlHours = 24,
+        )
+    }
+
+    /** TMDB's id for a streaming service in this region, looked up by name. */
+    private suspend fun providerId(src: BrowseSource): Int? {
+        val cacheId = "provider:$region:${src.id}"
+        app.db.cache().get(cacheId)?.let { c ->
+            if (System.currentTimeMillis() - c.savedAt < 30L * 24 * 3600_000) return c.json.toIntOrNull()
+        }
+        val res = app.meta.tmdb("watch/providers/movie", mapOf("watch_region" to region))?.optJSONArray("results") ?: return null
+        val list = (0 until res.length()).mapNotNull { res.optJSONObject(it) }
+        val found = src.providerNames.firstNotNullOfOrNull { n ->
+            list.filter { it.optString("provider_name").equals(n, ignoreCase = true) }.minByOrNull { it.optInt("display_priority", 999) }
+        }?.optInt("provider_id")
+        app.db.cache().put(CacheEntry(cacheId, found?.toString() ?: "", System.currentTimeMillis()))
+        return found
+    }
+
+    private fun libraryStamp() = "${app.sync.state.value.finishedAt}-${app.prefs.lastSync}"
 
     /** A few rows for the home screen: trending always, plus two "best of" rows that change daily. */
     suspend fun homeRows(): List<Row> {
@@ -208,7 +349,7 @@ class Discover(private val app: CouchApp) {
 
     private suspend fun index(kind: String): Index {
         // Rebuilt whenever the library or its filter changes.
-        val stamp = "${app.sync.state.value.finishedAt}-${app.prefs.lastSync}"
+        val stamp = libraryStamp()
         synchronized(indexes) { indexes[kind] }?.let { if (it.first == stamp) return it.second }
         val keys = app.db.items().matchKeys(kind)
         val idx = Index(

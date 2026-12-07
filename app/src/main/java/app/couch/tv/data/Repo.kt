@@ -504,6 +504,12 @@ class Repo(private val app: CouchApp) {
 
     // ------------------------------------------------------------------ my list
 
+    /** Items in the given order, skipping hidden or removed ones. */
+    suspend fun itemsInOrder(ids: List<String>): List<Item> = withContext(Dispatchers.IO) {
+        val byId = ids.chunked(500).flatMap { items.getAll(it) }.associateBy { it.id }
+        ids.mapNotNull { byId[it] }.filter { !it.hidden }
+    }
+
     // ------------------------------------------------------------------ plan to watch
 
     suspend fun plannedItems(): List<Item> = withContext(Dispatchers.IO) {

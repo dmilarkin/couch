@@ -1,10 +1,15 @@
 package app.couch.tv.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -17,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -35,16 +41,8 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
     val restore = remember { FocusRequester() }
     val memory = remember { nav.focusMemory["discover"] }
 
-    if (!app.discover.enabled) {
-        MessageBox(
-            "Discover needs a free TMDB key",
-            "Open the phone remote, go to Settings and paste a TMDB API key. Then this tab fills with trending titles, " +
-                "Best of A24, Best Horror, Best Documentaries and more, all from your own library.",
-        )
-        return
-    }
-
     LaunchedEffect(sync.finishedAt) {
+        if (!app.discover.enabled) return@LaunchedEffect
         if (nav.discoverRows != null && rows.isNotEmpty()) return@LaunchedEffect
         loading = true
         val out = ArrayList<DataRow>()
@@ -66,21 +64,43 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
     }
     LaunchedEffect(rows.isNotEmpty()) { if (rows.isNotEmpty() && memory != null) restore.tryFocus(120) }
 
-    if (rows.isEmpty()) {
-        if (loading) {
-            Centered { Spinner() }
-        } else {
-            MessageBox("Nothing to show yet", "None of the lists matched titles in your library. Try again after the next library refresh.")
-        }
-        return
-    }
-
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().padding(top = TopBarHeight + 12.dp),
             state = nav.list("discover"),
             contentPadding = PaddingValues(bottom = 40.dp),
         ) {
+            // Browse by streaming service or by genre: each opens a full page.
+            item(key = "services") {
+                ChipRow("Streaming services", app.discover.services.map { it.id to it.title }, nav.list("chips-services")) { id ->
+                    nav.push(Screen.Collection(id))
+                }
+            }
+            item(key = "genres") {
+                ChipRow("Genres", app.discover.genres.map { it.id to it.title }, nav.list("chips-genres")) { id ->
+                    nav.push(Screen.Collection(id))
+                }
+            }
+            if (!app.discover.enabled) {
+                item(key = "nokey") {
+                    Text(
+                        "Add a free TMDB key in the phone remote's Settings to unlock trending lists, Best of A24, Best Horror and more " +
+                            "below, and to see what's on each streaming service right now.",
+                        fontSize = 14.sp,
+                        color = Muted,
+                        modifier = Modifier.padding(horizontal = ScreenPad, vertical = 16.dp).width(760.dp),
+                    )
+                }
+            } else if (rows.isEmpty() && !loading) {
+                item(key = "nomatch") {
+                    Text(
+                        "None of the lists matched titles in your library yet. Try again after the next library refresh.",
+                        fontSize = 14.sp,
+                        color = Muted,
+                        modifier = Modifier.padding(horizontal = ScreenPad, vertical = 16.dp),
+                    )
+                }
+            }
             items(rows, key = { it.key }) { row ->
                 ContentRow(
                     row = row,
@@ -97,6 +117,23 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
                         Text("Finding more…", fontSize = 13.sp, color = Faint)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A labelled row of small buttons, e.g. Netflix, Prime Video, Disney+... */
+@Composable
+private fun ChipRow(title: String, chips: List<Pair<String, String>>, state: LazyListState, onClick: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = ScreenPad, bottom = 10.dp))
+        LazyRow(
+            state = state,
+            contentPadding = PaddingValues(horizontal = ScreenPad),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(chips, key = { it.first }) { (id, label) ->
+                ActionButton(label) { onClick(id) }
             }
         }
     }

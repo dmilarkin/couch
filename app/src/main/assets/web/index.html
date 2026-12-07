@@ -284,15 +284,15 @@ async function renderHome() {
 }
 
 // ---------------------------------------------------------------- browse
-const browse = { kind: "movie", cat: "", lang: "", decade: "", genre: "", sort: "Recent", items: [], more: false, options: {} };
+const browse = { kind: "movie", cat: "", lang: "", decade: "", genre: "", sort: "Recent", items: [], more: false, options: {}, col: null };
 async function renderBrowse() {
   const my = renderToken;
   const k = browse.kind;
   view(`<h1>Browse</h1>
     <div class="seg">${[["movie", "Movies"], ["series", "Series"], ["live", "Live"], ["discover", "Discover"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="filters" id="filters"></div><div id="grid"><div class="spinner"></div></div>`);
-  $$(".seg button").forEach(b => b.onclick = () => { browse.kind = b.dataset.kind; Object.assign(browse, { cat: "", lang: "", decade: "", genre: "", sort: "Recent" }); render(); });
-  if (k === "discover") return renderDiscover();
+  $$(".seg button").forEach(b => b.onclick = () => { browse.kind = b.dataset.kind; browse.col = null; Object.assign(browse, { cat: "", lang: "", decade: "", genre: "", sort: "Recent" }); render(); });
+  if (k === "discover") return browse.col ? renderCollection() : renderDiscover();
   try {
     if (!browse.options[k]) browse.options[k] = await api("/api/options?kind=" + k);
     if (my !== renderToken) return;
@@ -320,8 +320,11 @@ async function renderDiscover() {
   try {
     const d = await api("/api/discover");
     if (my !== renderToken) return;
+    const chips = (label, list) => `<h3>${label}</h3><div class="hscroll" style="gap:8px">${list.map(s => `<button class="btn small" data-col="${esc(s.id)}" data-title="${esc(s.title)}">${esc(s.title)}</button>`).join("")}</div>`;
+    $("#filters").outerHTML = `<div id="filters">${chips("Streaming services", d.services)}${chips("Genres", d.genres)}</div>`;
+    $$("[data-col]").forEach(b => b.onclick = () => { browse.col = { id: b.dataset.col, title: b.dataset.title, kind: "movie", sort: "popular" }; render(); });
     if (!d.enabled) {
-      $("#grid").innerHTML = `<div class="empty">Discover needs a free TMDB API key.<br>Add it under Settings, then come back here.</div>`;
+      $("#grid").innerHTML = `<div class="empty">Add a free TMDB key in Settings to unlock trending lists and the best-of rows here, and to see what's on each streaming service right now.</div>`;
       return;
     }
     $("#grid").innerHTML = `<div id="disc"></div><div class="spinner" id="discSpin"></div>`;
@@ -336,6 +339,36 @@ async function renderDiscover() {
     }
     const sp = $("#discSpin"); if (sp) sp.remove();
     if (!shown) $("#disc").innerHTML = `<div class="empty">None of the lists matched titles in your library yet.</div>`;
+  } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// A streaming service or genre page.
+async function renderCollection() {
+  const c = browse.col;
+  $("#filters").outerHTML = `<div id="filters" class="wrap">
+    <button class="btn small" id="colBack">‹ Discover</button>
+    <h1 style="margin:14px 0 4px">${esc(c.title)}</h1>
+    <div class="seg" style="margin:8px 0">${[["movie", "Movies"], ["series", "Series"]].map(([v, l]) => `<button data-ck="${v}" class="${c.kind === v ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="seg" style="margin:8px 0 12px">${[["popular", "Popular"], ["top", "Top rated"]].map(([v, l]) => `<button data-cs="${v}" class="${c.sort === v ? "on" : ""}">${l}</button>`).join("")}</div>
+    <p id="colNote" class="small" style="margin:0 0 10px"></p></div>`;
+  $("#colBack").onclick = () => { browse.col = null; render(); };
+  $$("[data-ck]").forEach(b => b.onclick = () => { c.kind = b.dataset.ck; render(); });
+  $$("[data-cs]").forEach(b => b.onclick = () => { c.sort = b.dataset.cs; render(); });
+  await loadCollection(true);
+}
+async function loadCollection(reset) {
+  const my = renderToken, c = browse.col;
+  if (reset) { c.items = []; $("#grid").innerHTML = `<div class="spinner"></div>`; }
+  try {
+    const d = await api(`/api/collection?id=${encodeURIComponent(c.id)}&kind=${c.kind}&sort=${c.sort}&offset=${c.items.length}`);
+    if (my !== renderToken) return;
+    c.items = c.items.concat(d.items);
+    if (d.service) $("#colNote").textContent = `${d.total} titles in your library. Availability from JustWatch via TMDB, plus your provider's ${c.title} categories.`;
+    else $("#colNote").textContent = `${d.total} titles in your library.`;
+    $("#grid").innerHTML = c.items.length
+      ? `<div class="grid">${c.items.map(i => cardHtml(i)).join("")}</div>` + (d.more ? `<div class="wrap" style="margin-top:16px"><button class="btn block" id="colMore">Load more</button></div>` : "")
+      : `<div class="empty">None of these are in your library. Try ${c.kind === "movie" ? "Series" : "Movies"}.</div>`;
+    const m = $("#colMore"); if (m) m.onclick = () => { m.textContent = "Loading…"; loadCollection(false); };
   } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 

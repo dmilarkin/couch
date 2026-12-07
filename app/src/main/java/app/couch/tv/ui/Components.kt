@@ -283,7 +283,7 @@ fun TabPill(label: String, selected: Boolean, modifier: Modifier = Modifier, onC
 }
 
 @Composable
-fun TopBar(nav: Nav, syncing: Boolean) {
+fun TopBar(nav: Nav, syncing: Boolean, phoneQr: String? = null) {
     Row(
         Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = ScreenPad),
         verticalAlignment = Alignment.CenterVertically,
@@ -295,7 +295,12 @@ fun TopBar(nav: Nav, syncing: Boolean) {
             }
         }
         Spacer(Modifier.weight(1f))
-        if (syncing) Text("Updating library…", fontSize = 12.sp, color = Muted)
+        if (syncing) Text("Updating library…", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(end = 14.dp))
+        // Always-on QR code so a phone can jump to the remote. Settings already shows a big one.
+        if (phoneQr != null && nav.tab != Tab.Settings) {
+            Text("Phone", fontSize = 11.sp, color = Faint, modifier = Modifier.padding(end = 8.dp))
+            QrImage(phoneQr, 48.dp, pad = 3.dp, corner = 6.dp)
+        }
     }
 }
 
@@ -508,10 +513,10 @@ fun TvTextField(
 }
 
 @Composable
-fun QrImage(text: String?, size: Dp) {
+fun QrImage(text: String?, size: Dp, pad: Dp = 12.dp, corner: Dp = 16.dp) {
     val bmp = remember(text) { text?.let { NetUtil.qr(it) } }
     Box(
-        Modifier.size(size).background(Color.White, RoundedCornerShape(16.dp)).padding(12.dp),
+        Modifier.size(size).background(Color.White, RoundedCornerShape(corner)).padding(pad),
         contentAlignment = Alignment.Center,
     ) {
         if (bmp != null) {
