@@ -39,8 +39,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Latest build
-          body: Built from ${{ github.sha }}
+          # Couch reads "Build N" from here to know when an update is available.
+          name: Build ${{ github.run_number }}
+          body: Build ${{ github.run_number }}, from ${{ github.sha }}
           files: couch.apk
           make_latest: true
-          
