@@ -27,6 +27,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import app.couch.tv.data.ArtService
+import app.couch.tv.data.Shows
+import app.couch.tv.data.Profiles
+import app.couch.tv.data.Backup
+import kotlinx.coroutines.delay
 
 class CouchApp : Application(), ImageLoaderFactory {
 
@@ -47,6 +52,16 @@ class CouchApp : Application(), ImageLoaderFactory {
     lateinit var discover: Discover
         private set
     val updater by lazy { Updater(this) }
+    lateinit var art: ArtService
+        private set
+    lateinit var shows: Shows
+        private set
+    lateinit var backup: Backup
+        private set
+    lateinit var profiles: Profiles
+
+    /** When Couch last went to the background, for "Who's watching?". */
+    var lastStopAt = 0L
 
     // Background work: a failure gets written to the problem report instead of closing the app.
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> CrashLog.note(e) })
@@ -59,8 +74,15 @@ class CouchApp : Application(), ImageLoaderFactory {
     @Volatile
     var inForeground = false
 
+    companion object {
+        /** For the few places (poster cards) that need the app but aren't handed it. */
+        lateinit var instance: CouchApp
+            private set
+    }
+
     override fun onCreate() {
         super.onCreate()
+        instance = this
         CrashLog.install(this)
         prefs = Prefs(this)
         http = OkHttpClient.Builder()
@@ -84,13 +106,48 @@ class CouchApp : Application(), ImageLoaderFactory {
         meta = MetaService(this)
         subs = SubtitleService(this)
         discover = Discover(this)
+        art = ArtService(this)
+        shows = Shows(this)
+        backup = Backup(this)
+        profiles = Profiles(this)
         startServer()
         AutoStart.sync(this)
+        scope.launch { repo.refreshWatched() }
 
-        val stale = System.currentTimeMillis() - prefs.lastSync > 20L * 3600_000
         // A new version of the title parser re-reads the library once, so new merging rules apply.
         val outdated = prefs.catalogVersion < CatalogSync.CATALOG_VERSION
-        if (prefs.config.value.isConfigured && (stale || outdated)) sync.start()
+        if (prefs.config.value.isConfigured && outdated) sync.start() else refreshLibraryIfDue()
+        // After each library update, look for new episodes of the series you watch.
+        scope.launch {
+            var last = sync.state.value.finishedAt
+            sync.state.collect { st ->
+                if (!st.running && st.finishedAt != last && st.finishedAt > 0) {
+                    last = st.finishedAt
+                    shows.checkNewEpisodes()
+                }
+            }
+        }
+        // Check every half hour, so the library is fresh when you sit down (and quietly overnight).
+        scope.launch {
+            while (true) {
+                delay(30 * 60_000L)
+                refreshLibraryIfDue()
+            }
+        }
+    }
+
+    /**
+     * Updates the library in the background when it's more than 20 hours old, or overnight
+     * (3 to 6 am) when it's more than 10 hours old. Never while something is playing.
+     */
+    fun refreshLibraryIfDue() {
+        if (!prefs.config.value.isConfigured || sync.state.value.running || nowPlaying.value != null) return
+        val age = System.currentTimeMillis() - prefs.lastSync
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (age > 20L * 3600_000 || (hour in 3..5 && age > 10L * 3600_000)) {
+            CrashLog.note("Library refresh (${age / 3600_000} h old)")
+            sync.start()
+        }
     }
 
     private fun startServer() {

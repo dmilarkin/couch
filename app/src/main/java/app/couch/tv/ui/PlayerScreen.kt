@@ -2,6 +2,7 @@ package app.couch.tv.ui
 
 import android.content.Context
 import android.net.Uri
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,8 +96,20 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearEasing
 import app.couch.tv.CrashLog
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.animation.core.animateFloatAsState
+import app.couch.tv.data.Prefs
+import app.couch.tv.data.Item
 
-private enum class Panel { Speed, Quality, Audio, Subs, SubsOnline, Source }
+private enum class Panel { Speed, Quality, Audio, Subs, SubsOnline, SubTiming, Source }
+
+private val SUB_SIZES = listOf("Small" to 0.9f, "Medium" to 1.15f, "Large" to 1.4f, "Extra large" to 1.7f)
+
+private fun offsetLabel(ms: Long): String = when {
+    ms == 0L -> "In sync with the file"
+    ms < 0 -> "%.1f s sooner".format(-ms / 1000f)
+    else -> "%.1f s later".format(ms / 1000f)
+}
 
 private data class TrackRef(val group: Tracks.Group, val index: Int) {
     val format: Format get() = group.getTrackFormat(index)
@@ -114,7 +128,28 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var req by remember { mutableStateOf(initial) }
-    val player = remember { buildPlayer(ctx, app, live = initial.kind == "live") }
+    // Coming from a preview on the movie or series page: carry on with its player and stream.
+    val handed = remember { PreviewHandoff.take(initial.url) }
+    var handedUrl by remember { mutableStateOf(if (handed != null) initial.url else null) }
+    val player = remember { handed ?: buildPlayer(ctx, app, live = initial.kind == "live") }
+    // After a few minutes paused, the screen dims and the title drifts slowly (kinder to the screen).
+    var pauseScreen by remember { mutableStateOf(false) }
+    var pausedSince by remember { mutableLongStateOf(0L) }
+    var titleLogo by remember { mutableStateOf<String?>(null) }
+    // Learned per series: where the intro is and how long the credits run (see Prefs.Skips).
+    var skips by remember { mutableStateOf(Prefs.Skips()) }
+    var introSkipped by remember { mutableStateOf(false) }
+    var showIntro by remember { mutableStateOf(false) }
+    // A skip being learned: right presses close together count as one jump.
+    var skipFrom by remember { mutableLongStateOf(-1L) }
+    var skipTo by remember { mutableLongStateOf(-1L) }
+    var skipAt by remember { mutableLongStateOf(0L) }
+    // Credits: Up next comes early for episodes; movies get an end panel.
+    var creditsShown by remember { mutableStateOf(false) }
+    var creditsTick by remember { mutableIntStateOf(0) }
+    var movieEnd by remember { mutableStateOf(false) }
+    var movieEndPicks by remember { mutableStateOf<List<Item>>(emptyList()) }
+    val movieEndFocus = remember { FocusRequester() }
 
     var isPlaying by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
@@ -135,6 +170,14 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     var upNext by remember { mutableStateOf<Int?>(null) }
     var subResults by remember { mutableStateOf<List<SubResult>?>(null) }
     var subMessage by remember { mutableStateOf<String?>(null) }
+    // Downloaded subtitles: the original file, and how far it's been moved to match the speech.
+    var onlineSub by remember { mutableStateOf<Pair<java.io.File, SubResult>?>(null) }
+    var subOffset by remember { mutableLongStateOf(0L) }
+    var appliedOffset by remember { mutableLongStateOf(0L) }
+    // The best match online in your language, found in the background when a title has none.
+    var bestOnline by remember { mutableStateOf<SubResult?>(null) }
+    var tracksFor by remember { mutableStateOf<String?>(null) }
+    val cfgNow by app.prefs.config.collectAsState()
     var liveNow by remember { mutableStateOf<EpgEntry?>(null) }
     // Live streams drop now and then (providers recycle connections). Reconnect quietly a few times first.
     var liveFailures by remember { mutableIntStateOf(0) }
@@ -169,6 +212,18 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     }
 
     fun load(url: String, startMs: Long, subs: List<MediaItem.SubtitleConfiguration>) {
+        if (handedUrl != null && handedUrl == url && subs.isEmpty()) {
+            // Same stream the preview was playing: just move to the right spot.
+            handedUrl = null
+            CrashLog.note("Play ${req.kind}: ${req.title} (continuing the preview)")
+            error = null
+            ended = false
+            player.volume = 1f
+            player.seekTo(startMs.coerceAtLeast(0L))
+            player.playWhenReady = true
+            return
+        }
+        handedUrl = null
         val fmt = url.substringBefore('?').substringAfterLast('.', "").take(5)
         CrashLog.note("Play ${req.kind}: ${req.title}${req.subtitle?.let { " · $it" } ?: ""}${if (fmt.isNotBlank()) " ($fmt)" else ""}")
         error = null
@@ -196,7 +251,14 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     fun seekBy(delta: Long) {
         if (req.kind == "live") return
         val max = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        val target = (player.currentPosition + delta).coerceIn(0L, max)
+        val from = player.currentPosition
+        val target = (from + delta).coerceIn(0L, max)
+        if (delta > 0 && req.kind == "episode") {
+            val t = System.currentTimeMillis()
+            if (skipFrom < 0 || t - skipAt > 4_000) skipFrom = from
+            skipAt = t
+            skipTo = target
+        }
         player.seekTo(target)
         position = target
         showControls()
@@ -207,6 +269,10 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         val next = r.queue.firstOrNull() ?: return
         val pos = player.currentPosition
         val dur = player.duration
+        // Moving on before the end: that's where this series' credits start.
+        if (r.kind == "episode" && dur > 0 && pos >= dur * 0.8 && dur - pos > 20_000) {
+            app.prefs.saveSkips(r.itemId, app.prefs.skips(r.itemId).copy(creditsLeft = dur - pos))
+        }
         app.scope.launch { app.repo.saveProgress(r, pos, if (dur > 0) dur else 0L) }
         upNext = null
         req = next.copy(queue = r.queue.drop(1))
@@ -227,6 +293,21 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         }
     }
 
+    /** Typing a channel number on the remote (or the phone) goes straight to that channel. */
+    suspend fun goToChannel(n: Int) {
+        val next = app.repo.liveByNumber(n)
+        if (next == null) {
+            toast = "No channel $n"
+            return
+        }
+        CrashLog.note("Channel change by number")
+        req = next
+        nav.focusMemory["live"] = next.itemId
+        showControls()
+    }
+
+    val numbers = rememberNumberEntry { goToChannel(it) }
+
     /** For live TV: schedule a quiet reconnect. Returns false once it has failed too many times in a row. */
     fun reconnectLive(): Boolean {
         if (req.kind != "live" || liveFailures >= 8) return false
@@ -246,19 +327,24 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         toast = "Switched to ${src.label}"
     }
 
-    fun addOnlineSub(r: SubResult) {
+    fun addOnlineSub(r: SubResult, auto: Boolean = false) {
         panel = null
-        toast = "Downloading subtitles…"
+        toast = if (auto) "Getting ${langName(r.language) ?: r.language} subtitles…" else "Downloading subtitles…"
         scope.launchSafe {
             try {
                 val f = app.subs.download(r.fileId)
+                onlineSub = f to r
+                subOffset = 0L
+                appliedOffset = 0L
+                app.prefs.subsOn = true
                 val conf = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
                     .setMimeType(MimeTypes.APPLICATION_SUBRIP)
                     .setLanguage(r.language)
                     .setLabel("${langName(r.language) ?: r.language} (online)")
                     .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                     .build()
-                val list = sideSubs + conf
+                // One downloaded file at a time: a better match replaces a poor one.
+                val list = listOf(conf)
                 sideSubs = list
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -266,7 +352,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                     .setPreferredTextLanguage(r.language)
                     .build()
                 load(currentUrl, player.currentPosition, list)
-                toast = "Subtitles added"
+                toast = if (auto) "${langName(r.language) ?: r.language} subtitles added from OpenSubtitles" else "Subtitles added"
             } catch (e: Exception) {
                 toast = e.message ?: "Couldn't download subtitles"
             }
@@ -283,9 +369,27 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     }
 
     fun handleKey(e: KeyEvent): Boolean {
+        if (pauseScreen) {
+            // Any button just brings the picture back.
+            if (e.type == KeyEventType.KeyDown) {
+                pauseScreen = false
+                pausedSince = System.currentTimeMillis()
+            }
+            return true
+        }
         if (e.type != KeyEventType.KeyDown) return false
         lastInteraction = System.currentTimeMillis()
         val isLive = req.kind == "live"
+        if (isLive || req.kind == "catchup") {
+            digitOf(e.key)?.let { d ->
+                numbers.type(d)
+                return true
+            }
+            if (numbers.active && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                numbers.take()?.let { n -> scope.launchSafe { goToChannel(n) } }
+                return true
+            }
+        }
         when (e.key) {
             Key.MediaPlayPause -> {
                 togglePlay()
@@ -333,7 +437,13 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
             exitStage = 0
             if (select) return true
         }
-        if (error != null || upNext != null || controls) return false
+        if (error != null || upNext != null || controls || movieEnd) return false
+        if (showIntro && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+            player.seekTo(skips.introEnd)
+            introSkipped = true
+            showIntro = false
+            return true
+        }
         // Controls hidden: arrows seek or change channel, OK shows the controls.
         return when (e.key) {
             Key.DirectionLeft -> {
@@ -368,6 +478,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     // ---------------------------------------------------------------- effects
 
     DisposableEffect(player) {
+        var lastFps = 0f
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -393,12 +504,17 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
 
             override fun onTracksChanged(t: Tracks) {
                 tracks = t
+                if (t.groups.isNotEmpty()) tracksFor = req.url
                 // What the decoders are handling: useful when the TV's own decoder crashes.
                 val v = t.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
                     (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
                 }
                 val a = t.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g ->
                     (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
+                }
+                if (v != null && v.frameRate > 1f && v.frameRate != lastFps && app.prefs.config.value.matchFrameRate) {
+                    lastFps = v.frameRate
+                    DisplayModes.match(ctx as? Activity, v.frameRate)
                 }
                 if (v != null || a != null) {
                     CrashLog.note(
@@ -438,6 +554,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 app.scope.launch { app.repo.saveProgress(r, pos, if (dur > 0) dur else 0L) }
             }
             player.removeListener(listener)
+            DisplayModes.reset(ctx as? Activity)
             CrashLog.note("Player closed")
             player.release()
             CrashLog.flush()
@@ -447,16 +564,30 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
 
     LaunchedEffect(req) {
         val r = req
+        skips = if (r.kind == "episode") app.prefs.skips(r.itemId) else Prefs.Skips()
+        introSkipped = false
+        showIntro = false
+        creditsShown = false
+        movieEnd = false
+        skipFrom = -1L
         currentUrl = r.url
         currentSourceId = r.sourceId
         sideSubs = emptyList()
         subResults = null
+        onlineSub = null
+        subOffset = 0L
+        appliedOffset = 0L
+        bestOnline = null
+        tracksFor = null
         upNext = null
         val audioLang = TitleParser.ISO[app.prefs.config.value.prefLang]
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+        val subLang = app.prefs.config.value.subLang.substringBefore('-')
+        val tb = player.trackSelectionParameters.buildUpon()
             .clearOverrides()
             .setPreferredAudioLanguage(audioLang)
-            .build()
+        // Subtitles start the way you last left them.
+        if (r.kind != "live" && app.prefs.subsOn) tb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(subLang)
+        player.trackSelectionParameters = tb.build()
         load(r.url, r.startMs, emptyList())
         showControls()
         liveNow = null
@@ -476,6 +607,45 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
             if (ticks % 20 == 0) CrashLog.flush()
             position = player.currentPosition
             if (player.duration > 0) duration = player.duration
+            val clock = System.currentTimeMillis()
+            if (req.kind == "episode") {
+                val s = skips
+                // A run of right presses has ended: if it jumped an intro, remember it for this series.
+                if (skipFrom >= 0 && clock - skipAt > 4_000) {
+                    val len = skipTo - skipFrom
+                    if (skipFrom < 8 * 60_000L && len in 20_000L..200_000L) {
+                        skips = s.copy(introStart = skipFrom, introEnd = skipTo)
+                        app.prefs.saveSkips(req.itemId, skips)
+                        CrashLog.note("Learned where this series' intro is")
+                    }
+                    skipFrom = -1L
+                }
+                showIntro = !introSkipped && s.introEnd > 0 &&
+                    position in (s.introStart - 15_000L).coerceAtLeast(0L)..(s.introEnd - 5_000L)
+                // Credits reached (as learned for this series): bring up Up next early.
+                if (!creditsShown && upNext == null && duration > 0 && req.queue.isNotEmpty() && s.creditsLeft > 0) {
+                    if (duration - position in 3_000L..s.creditsLeft) {
+                        creditsShown = true
+                        creditsTick++
+                    }
+                }
+            } else if (req.kind == "movie" && duration > 20 * 60_000L && !creditsShown && player.isPlaying) {
+                val learned = app.prefs.movieCreditsLeft
+                val at = if (learned > 0) learned else 3 * 60_000L
+                if (duration - position in 5_000L..at) {
+                    creditsShown = true
+                    movieEnd = true
+                }
+            }
+            val pausedByYou = req.kind != "live" && !player.playWhenReady && player.playbackState == Player.STATE_READY
+            if (pausedByYou) {
+                val t = System.currentTimeMillis()
+                if (pausedSince == 0L) pausedSince = t
+                if (!pauseScreen && t - pausedSince > 3 * 60_000L) pauseScreen = true
+            } else {
+                pausedSince = 0L
+                pauseScreen = false
+            }
             val r = req
             val texts = textRefs(tracks)
             val subsOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
@@ -490,6 +660,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 speed = player.playbackParameters.speed,
                 hasNext = r.queue.isNotEmpty(),
                 subtitles = texts.mapIndexed { i, t -> SubTrack(i, textLabel(t.format, i), !subsOff && t.selected) },
+                subOffsetMs = if (onlineSub != null) subOffset else null,
             )
             val now = System.currentTimeMillis()
             if (r.kind != "live" && player.isPlaying && now - lastSave > 10_000) {
@@ -530,12 +701,40 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         playNext()
     }
 
-    LaunchedEffect(controls, error, upNext != null, exitStage) {
+    // Up next at the learned credits point (the end-of-episode path is above).
+    LaunchedEffect(creditsTick) {
+        if (creditsTick == 0) return@LaunchedEffect
+        if (!app.prefs.config.value.autoplayNext) {
+            upNext = -1
+            return@LaunchedEffect
+        }
+        var n = 10
+        upNext = n
+        while (n > 0) {
+            delay(1000)
+            if (upNext == null) return@LaunchedEffect
+            n--
+            upNext = n
+        }
+        playNext()
+    }
+
+    LaunchedEffect(movieEnd) {
+        if (!movieEnd) return@LaunchedEffect
+        movieEndPicks = try {
+            app.repo.movieDetails(req.itemId)?.similar?.take(4).orEmpty()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    LaunchedEffect(controls, error, upNext != null, exitStage, movieEnd) {
         when {
             exitStage == 1 && previousLabel != null -> exitFocus.tryFocus(60)
             exitStage > 0 -> rootFocus.tryFocus(30)
             error != null -> errorFocus.tryFocus(80)
             upNext != null -> upNextFocus.tryFocus(80)
+            movieEnd -> movieEndFocus.tryFocus(80)
             controls -> mainFocus.tryFocus(60)
             else -> rootFocus.tryFocus(30)
         }
@@ -578,6 +777,57 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         }
     }
 
+    // No subtitles in your language: look online in the background. If you watch with subtitles on,
+    // the best match is downloaded and switched on; otherwise it waits in the Subtitles menu.
+    LaunchedEffect(tracksFor) {
+        val r = req
+        if (tracksFor == null || (r.kind != "movie" && r.kind != "episode")) return@LaunchedEffect
+        if (!app.prefs.config.value.autoSubs || !app.subs.configured) return@LaunchedEffect
+        val lang = app.prefs.config.value.subLang
+        val short = lang.substringBefore('-')
+        if (textRefs(tracks).any { it.format.language?.lowercase()?.startsWith(short) == true }) return@LaunchedEffect
+        delay(2_000)
+        val res = try {
+            app.subs.search(r, lang)
+        } catch (e: Exception) {
+            CrashLog.note("Subtitle search failed: ${e.message}")
+            return@LaunchedEffect
+        }
+        if (req !== r) return@LaunchedEffect
+        if (subResults == null) subResults = res
+        bestOnline = res.firstOrNull { !it.hearingImpaired } ?: res.firstOrNull()
+        val best = bestOnline
+        if (best != null && app.prefs.subsOn && onlineSub == null) addOnlineSub(best, auto = true)
+    }
+
+    // Timing nudges are collected for a moment, then applied by reloading the subtitle file moved in time.
+    LaunchedEffect(subOffset) {
+        val (file, r) = onlineSub ?: return@LaunchedEffect
+        if (subOffset == appliedOffset) return@LaunchedEffect
+        delay(900)
+        val f = try {
+            app.subs.shifted(file, subOffset)
+        } catch (e: Exception) {
+            toast = "Couldn't change the timing"
+            return@LaunchedEffect
+        }
+        appliedOffset = subOffset
+        val conf = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
+            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage(r.language)
+            .setLabel("${langName(r.language) ?: r.language} (online)")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        sideSubs = listOf(conf)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setPreferredTextLanguage(r.language)
+            .build()
+        load(currentUrl, player.currentPosition, sideSubs)
+        toast = "Subtitles ${offsetLabel(subOffset)}"
+    }
+
     LaunchedEffect(panel) {
         if (panel == Panel.SubsOnline && subResults == null) {
             val lang = app.prefs.config.value.subLang
@@ -607,10 +857,24 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 }
                 "speed" -> player.setPlaybackSpeed(c.value.toFloat().coerceIn(0.25f, 3f))
                 "next" -> playNext()
+                "channel" -> scope.launchSafe { goToChannel(c.value.toInt()) }
                 "zapUp" -> zap(-1)
                 "zapDown" -> zap(1)
                 "stop" -> nav.pop()
+                "subShift" -> {
+                    if (onlineSub == null) {
+                        toast = "Timing works on subtitles found online. Pick Find online first."
+                    } else {
+                        subOffset += c.value.toLong()
+                        toast = "Subtitles: ${offsetLabel(subOffset)}"
+                    }
+                }
+                "subSize" -> {
+                    app.prefs.update { it.copy(subSize = (it.subSize + c.value.toInt()).coerceIn(0, SUB_SIZES.lastIndex)) }
+                    toast = "Subtitle size: ${SUB_SIZES[app.prefs.config.value.subSize].first}"
+                }
                 "subsOff" -> {
+                    app.prefs.subsOn = false
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                     toast = "Subtitles off"
@@ -625,7 +889,15 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                     val b = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     if (pick != null) b.setOverrideForType(TrackSelectionOverride(pick.group.mediaTrackGroup, pick.index))
                     player.trackSelectionParameters = b.build()
-                    toast = if (pick != null) "Subtitles: ${textLabel(pick.format, texts.indexOf(pick))}" else "This stream has no subtitles. Try Find online."
+                    val best = bestOnline
+                    when {
+                        pick != null -> {
+                            app.prefs.subsOn = true
+                            toast = "Subtitles: ${textLabel(pick.format, texts.indexOf(pick))}"
+                        }
+                        best != null -> addOnlineSub(best)
+                        else -> toast = "This stream has no subtitles. Try Find online."
+                    }
                 }
                 "subsSearch" -> {
                     showControls()
@@ -649,6 +921,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 exitStage = 0
             }
             2 -> {
+                learnFromExit(player, req, app)
                 launch { exitSeg2.animateTo(1f, tween(200)) }
                 exitFade.animateTo(1f, tween(260))
                 CrashLog.note("Left the player")
@@ -657,8 +930,23 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         }
     }
 
+    LaunchedEffect(req.itemId) {
+        if (req.kind == "live") return@LaunchedEffect
+        val item = app.db.items().get(req.itemId) ?: return@LaunchedEffect
+        titleLogo = try {
+            app.art.get(item, needLogo = true)?.logo
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     BackHandler {
         when {
+            pauseScreen -> {
+                pauseScreen = false
+                pausedSince = System.currentTimeMillis()
+            }
+            movieEnd -> movieEnd = false
             upNext != null -> upNext = null
             // Nothing is playing, so there's nothing to confirm.
             error != null -> nav.popToMain()
@@ -707,7 +995,20 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                     subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.15f)
                 }
             },
-            update = { v -> v.resizeMode = resizeMode },
+            update = { v ->
+                v.resizeMode = resizeMode
+                v.subtitleView?.setStyle(
+                    CaptionStyleCompat(
+                        android.graphics.Color.WHITE,
+                        if (cfgNow.subBox) android.graphics.Color.argb(170, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                        if (cfgNow.subBox) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                        android.graphics.Color.BLACK,
+                        null,
+                    ),
+                )
+                v.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * SUB_SIZES[cfgNow.subSize.coerceIn(0, SUB_SIZES.lastIndex)].second)
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -804,9 +1105,14 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 Text(next?.subtitle ?: "Next episode", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ActionButton("Play now", Modifier.focusRequester(upNextFocus), primary = true, small = true) { playNext() }
-                    ActionButton("Cancel", small = true) {
-                        upNext = null
-                        nav.pop()
+                    if (ended) {
+                        ActionButton("Cancel", small = true) {
+                            upNext = null
+                            nav.pop()
+                        }
+                    } else {
+                        // Came up at the credits: carry on watching them.
+                        ActionButton("Watch credits", small = true) { upNext = null }
                     }
                 }
             }
@@ -829,6 +1135,48 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 }
             }
         }
+
+        if (showIntro && !controls && upNext == null && error == null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = ScreenPad, bottom = 48.dp)
+                    .background(Color.White, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) { Text("Skip intro   ·   OK", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.Black) }
+        }
+
+        if (movieEnd && error == null && upNext == null) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(ScreenPad)
+                    .width(460.dp)
+                    .background(PanelBg.copy(alpha = 0.95f), RoundedCornerShape(14.dp))
+                    .padding(20.dp),
+            ) {
+                Text("Credits", fontSize = 13.sp, color = Accent, fontWeight = FontWeight.Bold)
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton("Back to Home", Modifier.focusRequester(movieEndFocus), primary = true, small = true) {
+                        learnFromExit(player, req, app)
+                        nav.popToMain()
+                    }
+                    ActionButton("Keep watching", small = true) { movieEnd = false }
+                }
+                if (movieEndPicks.isNotEmpty()) {
+                    Text("More like this", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        movieEndPicks.forEach { m ->
+                            PosterCard(title = m.title, image = m.poster, width = 78.dp, item = m, showCaption = false) {
+                                nav.replaceTop(Screen.Movie(m.id))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pauseScreen) PauseScreen(req.title, req.subtitle, titleLogo, position, duration)
 
         if (exitStage > 0) {
             Column(
@@ -862,6 +1210,8 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
             }
             if (exitFade.value > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = exitFade.value)))
         }
+
+        NumberOverlay(numbers, Modifier.align(Alignment.TopStart).padding(top = 28.dp, start = ScreenPad))
 
         val t = toast
         if (t != null) {
@@ -944,17 +1294,29 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 title = "Subtitles",
                 options = listOf(Opt(-1, "Off")) +
                     text.mapIndexed { i, t -> Opt(i, textLabel(t.format, i)) } +
-                    listOf(Opt(-2, "Search online…", if (app.subs.configured) "OpenSubtitles" else "Needs a free OpenSubtitles key (add it from your phone)")),
+                    listOfNotNull(
+                        bestOnline?.takeIf { onlineSub == null }?.let { b ->
+                            Opt(-5, "${langName(b.language) ?: b.language}, best match online", b.release)
+                        },
+                        Opt(-2, "Search online…", if (app.subs.configured) "OpenSubtitles" else "Needs a free OpenSubtitles key (add it from your phone)"),
+                        Opt(-3, "Text size: ${SUB_SIZES[cfgNow.subSize.coerceIn(0, SUB_SIZES.lastIndex)].first}", "OK to change"),
+                        Opt(-4, "Timing", if (onlineSub != null) offsetLabel(subOffset) else "For subtitles found online"),
+                    ),
                 isSelected = { v -> if (v == -1) !anySelected else v >= 0 && anySelected && text[v].selected },
                 onSelect = { v ->
                     when {
                         v == -1 -> {
+                            app.prefs.subsOn = false
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                             panel = null
                         }
                         v == -2 -> panel = Panel.SubsOnline
+                        v == -3 -> app.prefs.update { it.copy(subSize = (it.subSize + 1) % SUB_SIZES.size) }
+                        v == -4 -> panel = Panel.SubTiming
+                        v == -5 -> bestOnline?.let { addOnlineSub(it) }
                         else -> {
+                            app.prefs.subsOn = true
                             val t = text[v]
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -984,6 +1346,34 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 message = subMessage,
             )
         }
+        Panel.SubTiming -> SidePanel(
+            title = "Subtitle timing",
+            options = if (onlineSub == null) {
+                listOf(Opt(1L, "Find subtitles online…"))
+            } else {
+                listOf(
+                    Opt(-500L, "Sooner by 0.5 s", "When the words come after the speech"),
+                    Opt(500L, "Later by 0.5 s", "When the words come before the speech"),
+                    Opt(-100L, "Sooner by 0.1 s"),
+                    Opt(100L, "Later by 0.1 s"),
+                    Opt(0L, "Reset"),
+                )
+            },
+            isSelected = { false },
+            onSelect = { v ->
+                if (onlineSub == null) {
+                    panel = Panel.SubsOnline
+                } else {
+                    subOffset = if (v == 0L) 0L else subOffset + v
+                }
+            },
+            onDismiss = { panel = Panel.Subs },
+            message = if (onlineSub == null) {
+                "Timing can be adjusted on subtitles found online. Built-in subtitles are timed by the video itself."
+            } else {
+                "Now: ${offsetLabel(subOffset)}. The picture pauses for a moment while the change is applied."
+            },
+        )
         Panel.Source -> SidePanel(
             title = "Version",
             options = r.sources.map { Opt(it.id, it.label) },
@@ -1055,7 +1445,7 @@ private fun SeekBar(
 // ---------------------------------------------------------------- player setup & labels
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun buildPlayer(ctx: Context, app: CouchApp, live: Boolean): ExoPlayer {
+internal fun buildPlayer(ctx: Context, app: CouchApp, live: Boolean): ExoPlayer {
     val http = OkHttpDataSource.Factory(app.http).setUserAgent(app.prefs.config.value.userAgent)
     val data = DefaultDataSource.Factory(ctx, http)
     val extractors = DefaultExtractorsFactory()
@@ -1162,4 +1552,51 @@ private fun textLabel(f: Format, i: Int): String {
     val name = f.label ?: langName(f.language) ?: "Subtitles ${i + 1}"
     val forced = if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) " (forced)" else ""
     return name + forced
+}
+
+
+/** Shown after a few minutes paused: dimmed, with the title slowly moving so nothing stays still on the screen. */
+@Composable
+private fun PauseScreen(title: String, subtitle: String?, logo: String?, position: Long, duration: Long) {
+    val spots = remember { listOf(-0.6f to -0.5f, 0.4f to -0.2f, -0.3f to 0.45f, 0.55f to 0.5f, -0.7f to 0.1f, 0.2f to -0.6f) }
+    var spot by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(9_000)
+            spot = (spot + 1) % spots.size
+        }
+    }
+    val x by animateFloatAsState(spots[spot].first, tween(8_500), label = "px")
+    val y by animateFloatAsState(spots[spot].second, tween(8_500), label = "py")
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f))) {
+        Column(Modifier.align(BiasAlignment(x, y)).width(440.dp)) {
+            TitleArt(title, logo, fontSize = 32.sp, maxWidth = 440.dp, logoHeight = 110.dp)
+            subtitle?.let { Text(it, fontSize = 15.sp, color = Muted, maxLines = 1, modifier = Modifier.padding(top = 8.dp)) }
+            Text(
+                "Paused · ${formatTime(position)}" + if (duration > 0) " of ${formatTime(duration)}" else "",
+                fontSize = 14.sp,
+                color = Muted,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            Text("Press any button to come back", fontSize = 12.sp, color = Faint, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+
+/**
+ * Leaving near the end teaches Couch where the credits start: per series for episodes, and in
+ * general for movies.
+ */
+private fun learnFromExit(player: ExoPlayer, req: PlayRequest, app: CouchApp) {
+    val dur = player.duration
+    val pos = player.currentPosition
+    if (dur <= 0) return
+    val left = dur - pos
+    when (req.kind) {
+        "episode" -> if (pos >= dur * 0.88 && left in 20_000L..600_000L) {
+            app.prefs.saveSkips(req.itemId, app.prefs.skips(req.itemId).copy(creditsLeft = left))
+        }
+        "movie" -> if (pos >= dur * 0.85 && left in 60_000L..900_000L) app.prefs.movieCreditsLeft = left
+    }
 }

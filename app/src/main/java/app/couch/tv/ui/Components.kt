@@ -110,6 +110,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.rememberCoroutineScope
+import app.couch.tv.CouchApp
+import app.couch.tv.data.Item
+import app.couch.tv.data.ArtService
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.TextUnit
 
 // ---------------------------------------------------------------- posters
 
@@ -125,6 +131,8 @@ fun PosterCard(
     subcaption: String? = null,
     /** Shown after the title, e.g. "Dune 2021". 0 hides it. */
     year: Int = 0,
+    /** The title behind the card: sharper TMDB artwork and the watched tick come from it. */
+    item: Item? = null,
     showCaption: Boolean = true,
     onFocus: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
@@ -132,6 +140,9 @@ fun PosterCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
+    val shown = artImage(item, image, wide)
+    val watchedSet by CouchApp.instance.repo.watched.collectAsState()
+    val watched = item != null && item.kind != "live" && item.groupKey in watchedSet
     Column(Modifier.width(width)) {
         Surface(
             onClick = onClick,
@@ -158,13 +169,23 @@ fun PosterCard(
             Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
                 Text(title, fontSize = 13.sp, color = Muted, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            if (image != null) {
+            if (shown != null) {
                 AsyncImage(
-                    model = image,
+                    model = shown,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(shape),
                 )
+            }
+            if (watched) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(20.dp)
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(50)),
+                    contentAlignment = Alignment.Center,
+                ) { Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
             }
             if (badge != null) {
                 Box(
@@ -241,6 +262,7 @@ fun ContentRow(
                     progress = c.progress,
                     subcaption = if (row.wide) c.subtitle else null,
                     year = if (row.wide) 0 else c.item?.year ?: 0,
+                    item = c.item,
                     onFocus = { onFocus(c) },
                     onLongClick = onLongClick?.let { f -> { f(c) } },
                     onClick = { onClick(c) },
@@ -828,3 +850,75 @@ fun FullTextDialog(title: String, text: String, onDismiss: () -> Unit) {
         LaunchedEffect(Unit) { fr.tryFocus(60) }
     }
 }
+
+
+/**
+ * The picture a card shows: TMDB's when it's known or can be looked up, otherwise the provider's.
+ * TMDB-hosted provider posters are already sharp (see ArtService.sharpen) and skip the lookup; the
+ * lookup waits a moment so scrolling quickly past a row costs nothing.
+ */
+@Composable
+private fun artImage(item: Item?, fallback: String?, wide: Boolean): String? {
+    if (item == null || (item.kind != "movie" && item.kind != "series")) return fallback
+    val art = CouchApp.instance.art
+    var url by remember(item.groupKey, wide) { mutableStateOf(art.peek(item)?.let { if (wide) it.backdrop else it.poster }) }
+    val needed = url == null && (wide || !ArtService.isTmdb(fallback))
+    if (needed) {
+        LaunchedEffect(item.groupKey, wide) {
+            delay(350)
+            val a = art.get(item) ?: return@LaunchedEffect
+            url = if (wide) a.backdrop else a.poster
+        }
+    }
+    return url ?: fallback
+}
+
+/** The title's logo from TMDB when there is one, otherwise the title in large letters. */
+@Composable
+fun TitleArt(
+    title: String,
+    logo: String?,
+    fontSize: TextUnit = 38.sp,
+    maxWidth: Dp = 520.dp,
+    logoHeight: Dp = 92.dp,
+    maxLines: Int = 2,
+) {
+    var failed by remember(logo) { mutableStateOf(false) }
+    if (logo != null && !failed) {
+        AsyncImage(
+            model = logo,
+            contentDescription = title,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterStart,
+            onError = { failed = true },
+            modifier = Modifier.widthIn(max = maxWidth).height(logoHeight),
+        )
+    } else {
+        Text(
+            title,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = (fontSize.value + 6).sp,
+            modifier = Modifier.widthIn(max = maxWidth),
+        )
+    }
+}
+
+
+/** "Cast & crew": a row of names; each opens Search with that person's films in your library. */
+@Composable
+fun PeopleChips(names: List<String>, onPick: (String) -> Unit) {
+    if (names.isEmpty()) return
+    Column {
+        Text("Cast & crew", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = ScreenPad, bottom = 10.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = ScreenPad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(names) { n -> ActionButton(n, small = true) { onPick(n) } }
+        }
+    }
+}
+
+/** Names from the provider's or TMDB's "A, B, C" lists, without duplicates. */
+fun splitNames(vararg lists: String?): List<String> =
+    lists.filterNotNull().flatMap { it.split(",") }.map { it.trim() }.filter { it.length > 1 }.distinct().take(10)

@@ -24,9 +24,12 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         app.inForeground = true
         CrashLog.note("Couch on screen")
+        app.profiles.onScreen(if (app.lastStopAt == 0L) Long.MAX_VALUE else System.currentTimeMillis() - app.lastStopAt)
         // Use the API keys now and then so none of them lapse from disuse.
         KeepAlive.run(app)
         app.updater.checkIfDue()
+        // TV just turned on: bring an old library up to date in the background.
+        app.refreshLibraryIfDue()
     }
 
     override fun onResume() {
@@ -37,6 +40,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         app.inForeground = false
+        app.lastStopAt = System.currentTimeMillis()
         CrashLog.note("Couch in the background")
         CrashLog.flush()
     }

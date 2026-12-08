@@ -37,7 +37,15 @@ import app.couch.tv.Updater
 fun CouchRoot(app: CouchApp) {
     val cfg by app.prefs.config.collectAsState()
     val sync by app.sync.state.collectAsState()
+    val profiles by app.profiles.state.collectAsState()
     val nav = remember { Nav() }
+    // A profile switch starts from Home, with fresh rows.
+    LaunchedEffect(profiles.current) {
+        nav.homeRows = null
+        nav.homeDiscover = null
+        nav.focusMemory.remove("home")
+        if (nav.top !is Screen.Player) nav.popToMain()
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     // Commands from the phone remote ("Play on TV", open a title).
@@ -67,6 +75,7 @@ fun CouchRoot(app: CouchApp) {
         val firstSync = app.prefs.lastSync == 0L
         when {
             !cfg.isConfigured -> SetupScreen(app)
+            profiles.askNow && !firstSync -> WhoIsWatching(app)
             firstSync && (sync.running || sync.error != null || sync.finishedAt == 0L) -> SyncScreen(app, sync)
             else -> {
                 BackHandler(enabled = nav.stack.size > 1) { nav.pop() }

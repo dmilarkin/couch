@@ -1,6 +1,7 @@
 package app.couch.tv.remote
 
 import app.couch.tv.CouchApp
+import app.couch.tv.data.HomeLayout
 import app.couch.tv.CrashLog
 import app.couch.tv.data.Card
 import app.couch.tv.data.Category
@@ -18,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import app.couch.tv.data.KeepAlive
+import app.couch.tv.data.ArtService
 
 /**
  * Tiny web server running on the TV. Your iPhone opens it (via the QR code) for setup,
@@ -52,11 +54,19 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/setup" -> setup(body)
             "/api/settings" -> settings(body)
             "/api/home" -> json(home())
-            "/api/browse" -> json(browse(q("kind") ?: "movie", q("cat"), q("lang"), q("decade")?.toIntOrNull(), q("genre"), q("sort"), q("offset")?.toIntOrNull() ?: 0))
+            "/api/browse" -> json(browse(q("kind") ?: "movie", q("cat"), q("lang"), q("decade")?.toIntOrNull(), q("genre"), q("sort"), q("offset")?.toIntOrNull() ?: 0, q("hideWatched") == "1"))
+            "/api/watched" -> json(watched(body))
             "/api/options" -> json(options(q("kind") ?: "movie"))
             "/api/search" -> json(search(q("q") ?: ""))
+            "/api/people" -> json(people(q("q") ?: ""))
             "/api/item" -> json(item(q("id") ?: ""))
             "/api/play" -> play(body)
+            "/api/channel" -> channel(body)
+            "/api/profiles" -> profiles(body)
+            "/api/backup.json" -> backupFile()
+            "/api/restore" -> restore(body)
+            "/api/surprise" -> json(surprise(q("kind") ?: "movie"))
+            "/api/home/layout" -> json(homeLayout(body))
             "/api/control" -> control(body)
             "/api/favorite" -> json(JSONObject().put("favorite", runBlocking { app.repo.toggleFavorite(body.optString("id")) }))
             "/api/plan" -> json(JSONObject().put("planned", runBlocking { app.repo.togglePlanned(body.optString("id")) }))
@@ -129,7 +139,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         .put("kind", i.kind)
         .put("title", i.title)
         .put("year", i.year)
-        .put("poster", i.poster ?: JSONObject.NULL)
+        .put("poster", app.art.peek(i)?.poster ?: ArtService.sharpen(i.poster) ?: JSONObject.NULL)
+        .put("watched", app.repo.isWatched(i))
         .put("backdrop", i.backdrop ?: JSONObject.NULL)
         .put("rating", i.rating)
         .put("lang", i.lang ?: JSONObject.NULL)
@@ -148,6 +159,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         .put("resume", c.resume != null)
         .put("year", c.item?.year ?: 0)
         .put("lang", c.item?.lang ?: JSONObject.NULL)
+        .put("watched", c.item?.let { app.repo.isWatched(it) } ?: false)
+        .put("badge", c.badge ?: JSONObject.NULL)
 
     private fun arr(list: List<JSONObject>) = JSONArray().also { a -> list.forEach { a.put(it) } }
 
@@ -207,6 +220,12 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("userAgent", cfg.userAgent)
                     .put("liveFormat", cfg.liveFormat)
                     .put("autoplayNext", cfg.autoplayNext)
+                    .put("previews", cfg.previews)
+                    .put("hideWatched", cfg.hideWatched)
+                    .put("matchFrameRate", cfg.matchFrameRate)
+                    .put("subSize", cfg.subSize)
+                    .put("subBox", cfg.subBox)
+                    .put("autoSubs", cfg.autoSubs)
                     .put("showAdult", cfg.showAdult)
                     .put("filterChosen", cfg.filterChosen)
                     .put("discover", app.discover.enabled)
@@ -234,8 +253,53 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                             "subtitles",
                             arr(np.subtitles.map { JSONObject().put("index", it.index).put("label", it.label).put("selected", it.selected) }),
                         )
+                        .put("subOffsetMs", np.subOffsetMs ?: JSONObject.NULL)
+                        .put("subSize", cfg.subSize)
                 },
             )
+            .put("profiles", profilesJson())
+    }
+
+    private fun profilesJson(): JSONObject {
+        val p = app.profiles.state.value
+        return JSONObject()
+            .put("enabled", p.enabled)
+            .put("current", p.current)
+            .put("currentName", p.currentProfile?.name ?: JSONObject.NULL)
+            .put("list", arr(p.list.map { JSONObject().put("id", it.id).put("name", it.name) }))
+    }
+
+    /** Profiles from the phone: {action: enable | disable | add | rename | remove | switch, id, name}. */
+    private fun profiles(b: JSONObject): Response {
+        val id = b.optString("id")
+        val name = b.optString("name")
+        when (b.optString("action")) {
+            "enable" -> app.profiles.setEnabled(true)
+            "disable" -> app.profiles.setEnabled(false)
+            "add" -> app.profiles.add(name)
+            "rename" -> app.profiles.rename(id, name)
+            "remove" -> if (!app.profiles.remove(id)) return json(err("Switch to another profile before removing this one"))
+            "switch" -> runBlocking { app.profiles.switchTo(id) }
+        }
+        return json(JSONObject().put("ok", true).put("profiles", profilesJson()))
+    }
+
+    private fun backupFile(): Response {
+        val text = runBlocking { app.backup.full() }.toString()
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val r = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", text)
+        r.addHeader("Content-Disposition", "attachment; filename=\"couch-backup-$day.json\"")
+        r.addHeader("Cache-Control", "no-store")
+        return r
+    }
+
+    private fun restore(b: JSONObject): Response {
+        val summary = try {
+            runBlocking { app.backup.restore(b) }
+        } catch (e: Exception) {
+            return json(err(e.message ?: "Couldn't restore that file"))
+        }
+        return json(JSONObject().put("ok", true).put("note", summary))
     }
 
     private fun setup(b: JSONObject): Response {
@@ -267,6 +331,12 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                 liveFormat = str("liveFormat")?.takeIf { it == "ts" || it == "m3u8" } ?: c.liveFormat,
                 autoplayNext = bool("autoplayNext") ?: c.autoplayNext,
                 showAdult = bool("showAdult") ?: c.showAdult,
+                previews = bool("previews") ?: c.previews,
+                hideWatched = bool("hideWatched") ?: c.hideWatched,
+                matchFrameRate = bool("matchFrameRate") ?: c.matchFrameRate,
+                subSize = if (b.has("subSize")) b.optInt("subSize", c.subSize).coerceIn(0, 3) else c.subSize,
+                subBox = bool("subBox") ?: c.subBox,
+                autoSubs = bool("autoSubs") ?: c.autoSubs,
             )
         }
         if (b.has("osUser") || b.has("osPass")) app.prefs.osToken = null
@@ -282,14 +352,14 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         } catch (e: Exception) {
             emptyList()
         }
-        val rows = Repo.mergeHome(app.repo.homeRows(), discover)
+        val rows = Repo.mergeHome(app.repo.homeRows(), discover, app.prefs.config.value)
         JSONObject().put(
             "rows",
             arr(rows.map { r -> JSONObject().put("key", r.key).put("title", r.title).put("wide", r.wide).put("cards", arr(r.cards.map(::cardJson))) }),
         )
     }
 
-    private fun browse(kind: String, cat: String?, lang: String?, decade: Int?, genre: String?, sort: String?, offset: Int): JSONObject = runBlocking {
+    private fun browse(kind: String, cat: String?, lang: String?, decade: Int?, genre: String?, sort: String?, offset: Int, hideWatched: Boolean): JSONObject = runBlocking {
         val f = Filter(
             kind = kind,
             categoryId = cat,
@@ -297,9 +367,25 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             decade = decade,
             genre = genre,
             sort = Sort.entries.firstOrNull { it.name == sort } ?: Sort.Recent,
+            hideWatched = hideWatched,
         )
         val list = app.repo.browse(f, offset, 60)
         JSONObject().put("items", arr(list.map(::itemJson))).put("more", list.size == 60)
+    }
+
+    /** Mark a movie or series (every episode) as watched or not; or some episodes when "episodes" is given. */
+    private fun watched(body: JSONObject): JSONObject = runBlocking {
+        val id = body.optString("id")
+        if (id.isBlank()) return@runBlocking err("Missing id")
+        val on = body.optBoolean("watched", true)
+        val eps = body.optJSONArray("episodes")
+        if (eps != null && eps.length() > 0) {
+            app.repo.setEpisodesWatched(id, (0 until eps.length()).map { eps.optString(it) }, on)
+        } else {
+            app.repo.setWatched(id, on)
+        }
+        app.bus.refreshHome()
+        JSONObject().put("ok", true)
     }
 
     private fun options(kind: String): JSONObject = runBlocking {
@@ -320,6 +406,18 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             .put("live", arr(r.live.map(::itemJson)))
     }
 
+    /** Actor and director rows for a search, like the TV's. Says why when it can't. */
+    private fun people(q: String): JSONObject = runBlocking {
+        val out = JSONObject()
+        if (!app.discover.enabled) return@runBlocking out.put("rows", JSONArray()).put("note", "Searching by actor or director needs a free TMDB key (Settings).")
+        try {
+            val rows = app.discover.people(q)
+            out.put("rows", arr(rows.map { r -> JSONObject().put("title", r.title).put("cards", arr(r.cards.map(::cardJson))) }))
+        } catch (e: Exception) {
+            out.put("rows", JSONArray()).put("note", "Couldn't search actors and directors: ${e.message ?: "TMDB didn't answer"}")
+        }
+    }
+
     private fun item(id: String): JSONObject = runBlocking {
         when {
             id.startsWith("movie:") -> {
@@ -336,6 +434,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("meta", d.meta?.toJson() ?: JSONObject.NULL)
                     .put("favorite", d.favorite)
                     .put("planned", d.planned)
+                    .put("watched", app.repo.isWatched(d.item))
+                    .put("logo", app.art.peek(d.item)?.logo ?: JSONObject.NULL)
                     .put(
                         "progress",
                         d.progress?.let { p ->
@@ -354,6 +454,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("meta", d.meta?.toJson() ?: JSONObject.NULL)
                     .put("favorite", d.favorite)
                     .put("planned", d.planned)
+                    .put("watched", app.repo.isWatched(d.item))
+                    .put("logo", app.art.peek(d.item)?.logo ?: JSONObject.NULL)
                     .put("versions", arr(d.versions.map { JSONObject().put("id", it.id).put("label", app.repo.versionLabel(it)) }))
                     .put(
                         "resume",
@@ -410,6 +512,45 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                 if (delivered) "Playing on your TV" else "Open Couch on the TV and it will start playing",
             ),
         )
+    }
+
+    /** Surprise me: a random well-rated title you haven't seen. */
+    private fun surprise(kind: String): JSONObject = runBlocking {
+        val pick = app.repo.surprise(kind) ?: return@runBlocking err("Nothing left to suggest: you've seen it all")
+        JSONObject().put("ok", true).put("id", pick.id).put("title", pick.title)
+    }
+
+    /**
+     * Home rows: GET-style (empty body) lists them; {id, show} switches one on or off;
+     * {id, move: -1 | 1} moves it; {reset: true} goes back to the usual order.
+     */
+    private fun homeLayout(b: JSONObject): JSONObject {
+        val id = b.optString("id").takeIf { it.isNotBlank() }
+        when {
+            b.optBoolean("reset", false) -> app.prefs.update { it.copy(homeOrder = emptyList(), homeHidden = emptySet()) }
+            id != null && b.has("show") -> app.prefs.update { c ->
+                c.copy(homeHidden = if (b.optBoolean("show")) c.homeHidden - id else c.homeHidden + id)
+            }
+            id != null && b.has("move") -> app.prefs.update { HomeLayout.move(it, id, b.optInt("move")) }
+        }
+        val cfg = app.prefs.config.value
+        val arr = JSONArray()
+        HomeLayout.ordered(cfg).forEach { g -> arr.put(JSONObject().put("id", g.id).put("label", g.label).put("shown", g.id !in cfg.homeHidden)) }
+        return JSONObject().put("ok", true).put("rows", arr).put("custom", cfg.homeOrder.isNotEmpty() || cfg.homeHidden.isNotEmpty())
+    }
+
+    /** Tunes to a channel by its number: a quick change if live TV is already on, otherwise starts it. */
+    private fun channel(b: JSONObject): Response {
+        val num = b.optInt("num", 0)
+        if (num <= 0) return json(err("Type a channel number"))
+        val np = app.nowPlaying.value
+        if (np != null && (np.kind == "live" || np.kind == "catchup")) {
+            app.bus.send(RemoteCommand.Control("channel", num.toDouble()))
+            return json(JSONObject().put("ok", true).put("note", "Changing to channel $num"))
+        }
+        val req = runBlocking { app.repo.liveByNumber(num) } ?: return json(err("No channel $num"))
+        val delivered = app.requestPlay(req)
+        return json(JSONObject().put("ok", true).put("note", if (delivered) "Playing ${req.title}" else "Open Couch on the TV and it will start playing"))
     }
 
     private fun control(b: JSONObject): Response {

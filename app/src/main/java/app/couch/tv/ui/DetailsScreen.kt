@@ -42,6 +42,9 @@ import app.couch.tv.data.MetaInfo
 import app.couch.tv.data.MovieDetails
 import app.couch.tv.data.Row as DataRow
 import kotlinx.coroutines.launch
+import app.couch.tv.data.ArtService
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.delay
 
 @Composable
 fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
@@ -57,6 +60,42 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val playFocus = remember { FocusRequester() }
+    var art by remember { mutableStateOf<ArtService.Art?>(null) }
+    val watchedSet by app.repo.watched.collectAsState()
+    // Other films of its collection (The Godfather Collection...), in release order.
+    var collRow by remember { mutableStateOf<DataRow?>(null) }
+    val collFocus = remember { FocusRequester() }
+    LaunchedEffect(d?.meta?.collectionId) {
+        val cid = d?.meta?.collectionId ?: return@LaunchedEffect
+        collRow = try {
+            app.discover.collection(cid, d?.meta?.collectionName ?: "Collection")
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // TMDB's backdrop and title logo.
+    LaunchedEffect(d?.item?.id) {
+        val it = d?.item ?: return@LaunchedEffect
+        art = app.art.peek(it)
+        art = try {
+            app.art.get(it, needLogo = true) ?: art
+        } catch (e: Exception) {
+            art
+        }
+    }
+
+    // After a few seconds here, a quiet preview starts in the corner, a little way into the film.
+    val preview = rememberPreview(app, if (d != null) version else null) {
+        val r = app.repo.moviePlay(id, fromStart = true, versionId = version) ?: return@rememberPreview null
+        val secs = d?.info?.durationSecs ?: 0
+        val start = if (secs > 600) {
+            (secs * 1000L * 8 / 100).coerceIn(180_000L, 720_000L).coerceAtMost(secs * 1000L - 300_000L)
+        } else {
+            240_000L
+        }
+        r.url to start
+    }
 
     suspend fun focusStart() {
         if (lastSimilar != null && d?.similar?.any { it.id == lastSimilar } == true) similarFocus.tryFocus(150) else playFocus.tryFocus(120)
@@ -92,13 +131,23 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
     val item = details.item
     val meta = details.meta
     val info = details.info
-    val backdrop = meta?.backdrop ?: info?.backdrop ?: item.backdrop ?: item.poster
+    val backdrop = art?.backdrop ?: meta?.backdrop ?: info?.backdrop ?: item.backdrop ?: item.poster
+    val isWatched = item.groupKey in watchedSet
     val progress = details.progress
     val canResume = progress != null && !progress.finished && progress.positionMs > 30_000
 
     fun play(fromStart: Boolean) {
         nav.focusMemory.remove("movie-$id") // come back to the Play button, not a poster below
-        scope.launchSafe { app.repo.moviePlay(item.id, fromStart, version)?.let { nav.play(it) } }
+        scope.launchSafe {
+            val r = app.repo.moviePlay(item.id, fromStart, version) ?: return@launchSafe
+            if (preview.canHandOff(r.url)) {
+                // The preview grows to fill the screen and the player carries on with its stream.
+                preview.expanding = true
+                delay(280)
+                preview.handOff()
+            }
+            nav.play(r)
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -106,8 +155,8 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
         DetailsLayout(
             topPadding = 56.dp,
             top = {
-                Column(Modifier.padding(horizontal = ScreenPad).width(620.dp)) {
-                    Text(item.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp)
+                Column(Modifier.padding(horizontal = ScreenPad).width(520.dp)) {
+                    TitleArt(item.title, art?.logo)
                     meta?.tagline?.let { Text(it, fontSize = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
                     Spacer(Modifier.height(10.dp))
                     MetaLine(
@@ -143,6 +192,15 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     ActionButton(if (fav) "✓  My List" else "+  My List") {
                         scope.launchSafe { fav = app.repo.toggleFavorite(item.id) }
                     }
+                    ActionButton(if (isWatched) "✓  Watched" else "Mark watched") {
+                        scope.launchSafe {
+                            app.repo.setWatched(item.id, !isWatched)
+                            app.repo.movieDetails(id)?.let {
+                                d = it
+                                nav.details[id] = it
+                            }
+                        }
+                    }
                     val trailer = info?.trailer
                     if (!trailer.isNullOrBlank()) {
                         ActionButton("Trailer") { openTrailer(ctx, trailer) }
@@ -166,10 +224,25 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     }
                 }
             },
-            bottom = if (details.similar.isEmpty()) {
-                null
-            } else {
-                {
+            bottom = {
+                val coll = collRow
+                if (coll != null) {
+                    Spacer(Modifier.height(30.dp))
+                    ContentRow(
+                        row = coll,
+                        state = nav.list("coll-$id"),
+                        restoreId = null,
+                        restoreRequester = collFocus,
+                        onFocus = {},
+                        onClick = { c -> if (c.id != item.id) nav.open(c.id) },
+                    )
+                }
+                val people = splitNames(info?.director, info?.cast ?: meta?.cast)
+                if (people.isNotEmpty()) {
+                    Spacer(Modifier.height(24.dp))
+                    PeopleChips(people) { nav.searchFor(it) }
+                }
+                if (details.similar.isNotEmpty()) {
                     Spacer(Modifier.height(30.dp))
                     ContentRow(
                         row = DataRow("similar", "More like this", details.similar.map { app.repo.cardOf(it) }),
@@ -182,6 +255,7 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                 }
             },
         )
+        PreviewWindow(preview)
     }
 }
 

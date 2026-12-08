@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 /**
  * Downloads the provider's whole catalog into the local database. The JSON for a big
@@ -82,6 +83,9 @@ class CatalogSync(private val app: CouchApp) {
 
     private var countItems = true
 
+    /** Live channels whose programmes the provider records (catch-up), with how many days. */
+    private val archive = HashMap<String, Int>()
+
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
     private var job: Job? = null
@@ -117,6 +121,7 @@ class CatalogSync(private val app: CouchApp) {
         for ((i, step) in plan.withIndex()) {
             val (kind, catAction, listAction) = step
             _state.update { it.copy(stage = "Loading ${label(kind)}", step = i + 1, bytes = 0, size = -1, done = 0, total = 0) }
+            if (kind == "live") archive.clear()
             val cfg = app.prefs.config.value
             val cats = x.categories(catAction).mapIndexed { i, (id, name) ->
                 Category(kind, id, name, TitleParser.categoryLang(name), i, TitleParser.isAdult(name))
@@ -314,7 +319,9 @@ class CatalogSync(private val app: CouchApp) {
                     reader.skipValue()
                     continue
                 }
-                val item = toItem(kind, reader.readFlatObject(), catMap, syncId, cfg, tags) ?: continue
+                val raw = reader.readFlatObject()
+                val item = toItem(kind, raw, catMap, syncId, cfg, tags) ?: continue
+                if (kind == "live" && raw["tv_archive"] == "1") archive[item.id] = raw["tv_archive_duration"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
                 batch += item
                 if (batch.size >= 1000) {
                     app.db.items().upsert(ArrayList(batch))
@@ -330,6 +337,11 @@ class CatalogSync(private val app: CouchApp) {
             count += batch.size
         }
         report(kind, count)
+        if (kind == "live") {
+            val o = JSONObject()
+            archive.forEach { (k, v) -> o.put(k, v) }
+            app.db.cache().put(CacheEntry("catchup", o.toString(), System.currentTimeMillis()))
+        }
         return count
     }
 

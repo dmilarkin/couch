@@ -205,12 +205,170 @@ class Discover(private val app: CouchApp) {
         val seasonal = active.filter { it.months != null }
         val picks = listOfNotNull(shelf("trending-movies"), shelf("trending-tv")) + seasonal +
             listOf(rotating[day % rotating.size], rotating[(day * 7 + 3) % rotating.size]).distinct()
-        return picks.mapNotNull { s ->
+        val rows = picks.mapNotNull { s ->
             try {
                 row(s)
             } catch (e: Exception) {
                 null
             }
+        }
+        // Personal rows first: what's coming for your shows, then picks based on what you watched.
+        val soon = try {
+            app.shows.comingSoon()
+        } catch (e: Exception) {
+            null
+        }
+        val personal = try {
+            becauseYouWatched()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val all = listOfNotNull(soon) + rows.take(2) + personal + rows.drop(2)
+        // The snapshot skips "Coming soon": its dates must always be current.
+        saveSnapshot(all.filter { it.key != "soon" })
+        return all
+    }
+
+    /** Up to two rows of TMDB recommendations for titles you watched lately, only what's in your library. */
+    private suspend fun becauseYouWatched(): List<Row> {
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 3600_000
+        val recent = app.db.progress().recent()
+            .filter { it.updatedAt > cutoff && (it.finished || it.positionMs > 15 * 60_000) && (it.kind == "movie" || it.kind == "episode") }
+            .map { it.itemId }
+            .distinct()
+        val sources = app.repo.itemsInOrder(recent).distinctBy { it.groupKey }.take(4)
+        val out = ArrayList<Row>()
+        val watched = app.repo.watched.value
+        for (src in sources) {
+            if (out.size >= 2) break
+            val type = if (src.kind == "series") "tv" else "movie"
+            val id = withContext(Dispatchers.IO) {
+                src.tmdbId?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: app.meta.findTmdbId(type, src.title, src.year)
+            } ?: continue
+            val shelf = Shelf("byw-$type-$id", "Because you watched ${src.title}", type, "$type/$id/recommendations", pages = 2, ttlHours = 24 * 7)
+            val r = row(shelf) ?: continue
+            val cards = r.cards.filter { c -> c.item?.let { it.groupKey !in watched && it.groupKey != src.groupKey } != false }
+            if (cards.size >= 4) out += r.copy(cards = cards)
+        }
+        return out
+    }
+
+    /**
+     * "With Tom Hanks · 23 in your library" and "Directed by Christopher Nolan": the films and
+     * series of the people a search matches, from TMDB, matched to your library the same way the
+     * Discover rows are. Throws when TMDB can't be reached, so the screen can say so.
+     */
+    suspend fun people(query: String): List<Row> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (!enabled || q.length < 3) return@withContext emptyList()
+        val res = app.meta.tmdb("search/person", mapOf("query" to q))
+            ?: throw java.io.IOException("TMDB didn't answer the people search")
+        val arr = res.optJSONArray("results") ?: return@withContext emptyList()
+        val found = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .filter { it.optDouble("popularity", 0.0) >= 1.0 }
+            .take(2)
+        found.mapNotNull { p -> personRow(p.optLong("id").toString(), p.optString("name"), p.optString("known_for_department")) }
+    }
+
+    private suspend fun personRow(id: String, name: String, dept: String): Row? {
+        val cacheId = "person:$id"
+        val cached = app.db.cache().get(cacheId)
+        val credits = if (cached != null && System.currentTimeMillis() - cached.savedAt < 7L * 24 * 3600_000) {
+            JSONObject(cached.json)
+        } else {
+            (app.meta.tmdb("person/$id/combined_credits") ?: return null).also {
+                app.db.cache().put(CacheEntry(cacheId, it.toString(), System.currentTimeMillis()))
+            }
+        }
+        val directing = dept == "Directing"
+        val list = if (directing) credits.optJSONArray("crew") else credits.optJSONArray("cast")
+        val entries = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
+            .filter { !directing || it.optString("job") == "Director" }
+            .sortedByDescending { it.optInt("vote_count") }
+        val movies = index("movie")
+        val series = index("series")
+        val seen = HashSet<String>()
+        val ids = ArrayList<String>()
+        for (e in entries) {
+            val tv = e.optString("media_type") == "tv"
+            val title = e.str("title") ?: e.str("name") ?: continue
+            val hit = Hit(
+                tmdbId = e.optLong("id").toString(),
+                title = title,
+                original = e.str("original_title") ?: e.str("original_name") ?: title,
+                year = TitleParser.yearFrom(e.str("release_date") ?: e.str("first_air_date")) ?: 0,
+                poster = e.str("poster_path"),
+                backdrop = e.str("backdrop_path"),
+            )
+            val m = match(if (tv) series else movies, hit) ?: continue
+            if (seen.add(m.groupKey)) ids += m.id
+            if (ids.size >= 40) break
+        }
+        if (ids.isEmpty()) return null
+        val cards = app.repo.itemsInOrder(ids).filter { !it.hidden }.map { app.repo.cardOf(it) }
+        if (cards.isEmpty()) return null
+        val title = (if (directing) "Directed by $name" else "With $name") + " · ${cards.size} in your library"
+        return Row("person-$id", title, cards)
+    }
+
+    /** The other films of a collection (e.g. The Godfather Collection) in release order, as far as they're in your library. */
+    suspend fun collection(collectionId: String, name: String): Row? = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext null
+        val cacheId = "collection:$collectionId"
+        val cached = app.db.cache().get(cacheId)
+        val o = if (cached != null && System.currentTimeMillis() - cached.savedAt < 7L * 24 * 3600_000) {
+            JSONObject(cached.json)
+        } else {
+            (app.meta.tmdb("collection/$collectionId") ?: return@withContext null).also {
+                app.db.cache().put(CacheEntry(cacheId, it.toString(), System.currentTimeMillis()))
+            }
+        }
+        val parts = o.optJSONArray("parts") ?: return@withContext null
+        val idx = index("movie")
+        val ordered = (0 until parts.length()).mapNotNull { parts.optJSONObject(it) }
+            .sortedBy { it.optString("release_date").ifBlank { "9999" } }
+        val ids = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (p in ordered) {
+            val title = p.str("title") ?: continue
+            val hit = Hit(p.optLong("id").toString(), title, p.str("original_title") ?: title, TitleParser.yearFrom(p.str("release_date")) ?: 0, p.str("poster_path"), p.str("backdrop_path"))
+            val m = match(idx, hit) ?: continue
+            if (seen.add(m.groupKey)) ids += m.id
+        }
+        val cards = app.repo.itemsInOrder(ids).filter { !it.hidden }.map { app.repo.cardOf(it) }
+        if (cards.size < 2) null else Row("collection-$collectionId", name, cards)
+    }
+
+    /**
+     * The Home rows from last time, rebuilt from the library in a moment, so Home appears at once
+     * when Couch starts while the fresh rows load in the background.
+     */
+    suspend fun homeSnapshot(): List<Row> = withContext(Dispatchers.IO) {
+        val c = app.db.cache().get("home-discover") ?: return@withContext emptyList()
+        try {
+            val arr = JSONArray(c.json)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val idArr = o.optJSONArray("ids") ?: return@mapNotNull null
+                val ids = (0 until idArr.length()).map { idArr.optString(it) }
+                val cards = app.repo.itemsInOrder(ids).filter { !it.hidden }.map { app.repo.cardOf(it) }
+                if (cards.size < 4) null else Row(o.optString("key"), o.optString("title"), cards)
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun saveSnapshot(rows: List<Row>) {
+        if (rows.isEmpty()) return
+        val arr = JSONArray()
+        rows.forEach { r ->
+            arr.put(JSONObject().put("key", r.key).put("title", r.title).put("ids", JSONArray(r.cards.map { it.id })))
+        }
+        try {
+            app.db.cache().put(CacheEntry("home-discover", arr.toString(), System.currentTimeMillis()))
+        } catch (e: Exception) {
+            // Only a shortcut for next time.
         }
     }
 
@@ -223,13 +381,19 @@ class Discover(private val app: CouchApp) {
         val matched = LinkedHashMap<String, MatchKey>()
         val want = if (s.score != null) 80 else limit
         val source = s.curated?.map { (t, y) -> Hit("", t, t, y) } ?: hits(s)
+        val hitFor = HashMap<String, Hit>()
         for (h in source) {
             val m = match(idx, h) ?: continue
-            if (!matched.containsKey(m.groupKey)) matched[m.groupKey] = m
+            if (!matched.containsKey(m.groupKey)) {
+                matched[m.groupKey] = m
+                hitFor[m.id] = h
+            }
             if (matched.size >= want) break
         }
         var ids = matched.values.map { it.id }
         val byId = app.db.items().getAll(ids).associateBy { it.id }
+        // These titles now have TMDB's own poster and backdrop for free: sharper covers everywhere.
+        for ((id, h) in hitFor) byId[id]?.let { app.art.learn(it, h.poster, h.backdrop) }
         val labels = HashMap<String, String>()
         if (s.score != null) {
             val ranked = HashMap<String, Double>()
@@ -283,7 +447,14 @@ class Discover(private val app: CouchApp) {
 
     // ---------------------------------------------------------------- TMDB lists
 
-    private data class Hit(val tmdbId: String, val title: String, val original: String, val year: Int)
+    private data class Hit(
+        val tmdbId: String,
+        val title: String,
+        val original: String,
+        val year: Int,
+        val poster: String? = null,
+        val backdrop: String? = null,
+    )
 
     private suspend fun hits(s: Shelf): List<Hit> {
         val cacheId = "shelf:${s.id}"
@@ -312,9 +483,14 @@ class Discover(private val app: CouchApp) {
                     title = title,
                     original = r.str("original_title") ?: r.str("original_name") ?: title,
                     year = TitleParser.yearFrom(r.str("release_date") ?: r.str("first_air_date")) ?: 0,
+                    poster = r.str("poster_path"),
+                    backdrop = r.str("backdrop_path"),
                 )
                 out += hit
-                arr.put(JSONObject().put("id", hit.tmdbId).put("t", hit.title).put("o", hit.original).put("y", hit.year))
+                arr.put(
+                    JSONObject().put("id", hit.tmdbId).put("t", hit.title).put("o", hit.original).put("y", hit.year)
+                        .put("p", hit.poster ?: JSONObject.NULL).put("b", hit.backdrop ?: JSONObject.NULL),
+                )
             }
             if (page >= o.optInt("total_pages", 1)) break
         }
@@ -327,7 +503,7 @@ class Discover(private val app: CouchApp) {
         val arr = JSONArray(json)
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            Hit(o.optString("id"), o.optString("t"), o.optString("o"), o.optInt("y"))
+            Hit(o.optString("id"), o.optString("t"), o.optString("o"), o.optInt("y"), o.str("p"), o.str("b"))
         }
     } catch (e: Exception) {
         emptyList()

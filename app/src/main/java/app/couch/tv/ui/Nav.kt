@@ -77,6 +77,25 @@ class Nav {
     val focusMemory = HashMap<String, String>()
     val filters = HashMap<String, Filter>()
     var liveCategory: String? = null
+    /** Live tab shows the TV guide grid instead of the channel list. */
+    var liveGuide: Boolean = false
+
+    /** Hours the guide is moved from now. */
+    var guideShift: Int = 0
+
+    /** Actor and director rows for the last search. */
+    var lastPeople: Pair<String, List<app.couch.tv.data.Row>>? = null
+
+    /** Opens Search with a name (from a cast list), showing that person's films in your library. */
+    fun searchFor(name: String) {
+        lastQuery = name
+        lastResults = null
+        lastPeople = null
+        focusMemory.remove("search")
+        popToMain()
+        tab = Tab.Search
+    }
+
     var lastQuery: String = ""
 
     /** What each Browse tab had loaded, so coming back from a title doesn't start over at the top. */

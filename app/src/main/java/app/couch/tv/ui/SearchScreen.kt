@@ -32,6 +32,8 @@ import app.couch.tv.data.Row as DataRow
 import app.couch.tv.data.SearchResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import app.couch.tv.CrashLog
+import app.couch.tv.data.TitleParser
 
 @Composable
 fun SearchScreen(app: CouchApp, nav: Nav) {
@@ -58,6 +60,30 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
         nav.lastResults = query to r
     }
     LaunchedEffect(results != null) { if (results != null && memory != null) restore.tryFocus(120) }
+
+    // Actors and directors: their films in your library, from TMDB (the same matching as Discover).
+    var people by remember { mutableStateOf(nav.lastPeople?.takeIf { it.first == nav.lastQuery }?.second.orEmpty()) }
+    var peopleNote by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(query) {
+        if (nav.lastPeople?.first == query) return@LaunchedEffect
+        people = emptyList()
+        peopleNote = null
+        if (query.trim().length < 3) return@LaunchedEffect
+        if (!app.discover.enabled) {
+            peopleNote = "Searching by actor or director needs a free TMDB key (phone remote > Settings)."
+            return@LaunchedEffect
+        }
+        delay(600)
+        try {
+            val rows = app.discover.people(query)
+            people = rows
+            nav.lastPeople = query to rows
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            CrashLog.note("People search failed: ${e.message}")
+            peopleNote = "Couldn't search actors and directors: ${e.message ?: "TMDB didn't answer"}"
+        }
+    }
     LaunchedEffect(Unit) { if (query.isBlank()) fieldFocus.tryFocus(150) }
 
     // Nothing typed yet: show what's trending (from Discover) as ideas.
@@ -120,13 +146,22 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
             }
             query.isBlank() -> MessageBox("Find anything", "Search by title. Results come from your whole library, minus anything you've hidden.")
             r == null -> Centered { Spinner() }
-            r.isEmpty -> MessageBox("No matches for \"$query\"")
+            r.isEmpty && people.isEmpty() -> MessageBox("No matches for \"$query\"", peopleNote)
             else -> LazyColumn(Modifier.fillMaxWidth().padding(top = 18.dp), state = nav.list("search"), contentPadding = PaddingValues(bottom = 40.dp)) {
-                val rows = listOf(
+                val titles = listOf(
                     DataRow("s-movies", "Movies", r.movies.map { app.repo.cardOf(it) }),
                     DataRow("s-series", "Series", r.series.map { app.repo.cardOf(it) }),
                     DataRow("s-live", "Channels", r.live.map { app.repo.cardOf(it) }),
                 ).filter { it.cards.isNotEmpty() }
+                // A name search ("tom hanks") puts the person first; otherwise titles come first.
+                val q = TitleParser.normalize(query)
+                val strong = people.filter { TitleParser.normalize(it.title).contains(q) }
+                val rows = strong + titles + (people - strong.toSet())
+                if (peopleNote != null) {
+                    item(key = "people-note") {
+                        Text(peopleNote ?: "", fontSize = 12.sp, color = Faint, modifier = Modifier.padding(start = ScreenPad, bottom = 8.dp))
+                    }
+                }
                 items(rows, key = { it.key }) { row ->
                     ContentRow(
                         row = row,

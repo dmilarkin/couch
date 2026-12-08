@@ -21,6 +21,8 @@ data class NowPlaying(
     val speed: Float,
     val hasNext: Boolean,
     val subtitles: List<SubTrack> = emptyList(),
+    /** Timing of downloaded subtitles, or null when there are none to adjust. */
+    val subOffsetMs: Long? = null,
 )
 
 /** One subtitle track the TV can show, as listed on the phone remote. */

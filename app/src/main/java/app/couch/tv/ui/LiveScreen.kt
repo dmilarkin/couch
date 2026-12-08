@@ -32,6 +32,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,9 +68,17 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
     val channelFocus = remember { FocusRequester() }
     var focusedCh by remember { mutableStateOf<Item?>(null) }
     var epg by remember { mutableStateOf<List<EpgEntry>>(emptyList()) }
+    var catchupDays by remember { mutableStateOf(0) }
     var favNote by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val sync by app.sync.state.collectAsState()
+    // The TV guide replaces the channel list and the details when switched on (remembered).
+    var guide by remember { mutableStateOf(nav.liveGuide) }
+    // Typing a channel number on the remote tunes straight in.
+    val numbers = rememberNumberEntry { n ->
+        val req = app.repo.liveByNumber(n)
+        if (req != null) nav.play(req) else favNote = "No channel $n"
+    }
 
     LaunchedEffect(sync.finishedAt) {
         cats = app.repo.liveCategories()
@@ -93,9 +106,11 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
     }
     LaunchedEffect(focusedCh?.id) {
         epg = emptyList()
+        catchupDays = 0
         val ch = focusedCh ?: return@LaunchedEffect
         delay(400)
         epg = app.repo.epg(ch)
+        catchupDays = app.repo.catchupDays(ch.id)
     }
     LaunchedEffect(favNote) {
         if (favNote != null) {
@@ -113,13 +128,41 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
         return
     }
 
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val d = digitOf(e.key)
+            when {
+                d != null -> {
+                    numbers.type(d)
+                    true
+                }
+                numbers.active && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter) -> {
+                    numbers.take()?.let { n -> scope.launchSafe { app.repo.liveByNumber(n)?.let { nav.play(it) } ?: run { favNote = "No channel $n" } } }
+                    true
+                }
+                else -> false
+            }
+        },
+    ) {
     Row(Modifier.fillMaxSize().padding(top = TopBarHeight + QrOverhang, start = ScreenPad, end = ScreenPad)) {
         LazyColumn(
-            Modifier.width(230.dp).fillMaxHeight().focusRestorer(),
+            Modifier.width(if (guide) 180.dp else 230.dp).fillMaxHeight().focusRestorer(),
             state = nav.list("live-cats"),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 30.dp),
         ) {
+            item(key = "__guide") {
+                ListRow(
+                    text = if (guide) "☰  Channel list" else "▦  TV guide",
+                    selected = false,
+                    onFocus = {},
+                    onClick = {
+                        guide = !guide
+                        nav.liveGuide = guide
+                    },
+                )
+            }
             items(cats, key = { it.id }) { c ->
                 ListRow(
                     text = c.name,
@@ -130,6 +173,12 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
             }
         }
         Spacer(Modifier.width(18.dp))
+        if (guide) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                GuideGrid(app, nav, channels, nav.list("guide-$selectedCat")) { favNote = it }
+            }
+            favNote?.let { Text(it, fontSize = 13.sp, color = Accent, modifier = Modifier.padding(start = 12.dp, top = 8.dp)) }
+        } else {
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight().focusRestorer(),
             state = nav.list("live-ch-$selectedCat"),
@@ -186,10 +235,22 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("Hold OK to add to Favorites", fontSize = 12.sp, color = Faint, modifier = Modifier.padding(bottom = 24.dp))
+                if (catchupDays > 0) {
+                    Text(
+                        "⟲ Catch-up: the last ${if (catchupDays == 1) "day" else "$catchupDays days"} can be watched from the TV guide",
+                        fontSize = 12.sp,
+                        color = Muted,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                val numHint = if (ch.num > 0) " · Channel ${ch.num}, type the number to jump" else ""
+                Text("Hold OK to add to Favorites$numHint", fontSize = 12.sp, color = Faint, modifier = Modifier.padding(bottom = 24.dp))
             }
             favNote?.let { Text(it, fontSize = 13.sp, color = Accent, modifier = Modifier.padding(bottom = 8.dp)) }
         }
+        }
+    }
+    NumberOverlay(numbers, Modifier.align(Alignment.TopEnd).padding(top = TopBarHeight + QrOverhang, end = ScreenPad))
     }
 }
 

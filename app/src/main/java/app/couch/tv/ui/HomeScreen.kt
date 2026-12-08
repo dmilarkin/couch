@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.couch.tv.CouchApp
 import app.couch.tv.CrashLog
+import app.couch.tv.data.ArtService
 import app.couch.tv.data.Card
 import app.couch.tv.data.Peek
 import app.couch.tv.data.Repo
@@ -43,7 +44,8 @@ import kotlinx.coroutines.launch
 fun HomeScreen(app: CouchApp, nav: Nav) {
     var localRows by remember { mutableStateOf(nav.homeRows) }
     var discoverRows by remember { mutableStateOf(nav.homeDiscover ?: emptyList()) }
-    val rows = localRows?.let { Repo.mergeHome(it, discoverRows) }
+    val cfg by app.prefs.config.collectAsState()
+    val rows = localRows?.let { Repo.mergeHome(it, discoverRows, cfg) }
     val sync by app.sync.state.collectAsState()
     val homeVersion by app.bus.homeVersion.collectAsState()
     val scope = rememberCoroutineScope()
@@ -60,7 +62,17 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
         localRows = fresh
     }
     // Trending and "best of" rows come from the internet, so they load separately and slot in when ready.
+    // Right after Couch starts, last time's rows show at once while the fresh ones load.
     LaunchedEffect(sync.finishedAt) {
+        if (nav.homeDiscover == null && discoverRows.isEmpty()) {
+            val snap = try {
+                app.discover.homeSnapshot()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                emptyList()
+            }
+            if (snap.isNotEmpty()) discoverRows = snap
+        }
         val d = try {
             app.discover.homeRows()
         } catch (e: Exception) {
@@ -73,14 +85,25 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
 
     var focused by remember { mutableStateOf<Card?>(null) }
     var peek by remember { mutableStateOf<Peek?>(null) }
+    var heroArt by remember { mutableStateOf<ArtService.Art?>(null) }
     LaunchedEffect(focused?.id) {
         val c = focused ?: return@LaunchedEffect
         peek = null
+        val item = c.item ?: app.db.items().get(c.id)
+        heroArt = item?.let { app.art.peek(it) }
         delay(400)
         peek = try {
             app.repo.peek(c)
         } catch (e: Exception) {
             null
+        }
+        // The title's logo and TMDB backdrop, Apple TV style.
+        if (item != null) {
+            heroArt = try {
+                app.art.get(item, needLogo = true) ?: heroArt
+            } catch (e: Exception) {
+                heroArt
+            }
         }
     }
 
@@ -95,7 +118,7 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
 
     Box(Modifier.fillMaxSize()) {
         val card = focused
-        Backdrop(url = peek?.backdrop ?: card?.item?.backdrop ?: card?.let { c -> c.image?.takeIf { c.wide } })
+        Backdrop(url = heroArt?.backdrop ?: peek?.backdrop ?: card?.item?.backdrop ?: card?.let { c -> c.image?.takeIf { c.wide } })
 
         val list = rows
         when {
@@ -105,7 +128,7 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
                 if (sync.running) "Still loading, hang on…" else "Check the library filter in Settings, or refresh the library.",
             )
             else -> Column(Modifier.fillMaxSize().padding(top = TopBarHeight)) {
-                Hero(card, peek)
+                Hero(card, peek, heroArt?.logo)
                 LazyColumn(
                     state = nav.list("home"),
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -132,6 +155,11 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
                                 val p = c.resume
                                 if (p != null) {
                                     scope.launchSafe { app.repo.resume(p)?.let { nav.play(it) } }
+                                } else if (c.id.startsWith("surprise:")) {
+                                    scope.launchSafe {
+                                        val pick = app.repo.surprise(c.id.substringAfter(':'))
+                                        if (pick != null) nav.open(pick.id)
+                                    }
                                 } else if (c.id.startsWith("live:")) {
                                     scope.launchSafe { app.repo.livePlay(c.id)?.let { nav.play(it) } }
                                 } else {
@@ -180,7 +208,7 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
 private enum class CwAction { Resume, Details, Remove }
 
 @Composable
-private fun Hero(card: Card?, peek: Peek?) {
+private fun Hero(card: Card?, peek: Peek?, logo: String?) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -188,14 +216,7 @@ private fun Hero(card: Card?, peek: Peek?) {
             .padding(start = ScreenPad, top = 14.dp, end = ScreenPad),
     ) {
         if (card != null) {
-            Text(
-                card.title,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(560.dp),
-            )
+            TitleArt(card.title, logo, fontSize = 30.sp, maxWidth = 460.dp, logoHeight = 64.dp, maxLines = 1)
             val item = card.item
             val bits = listOfNotNull(
                 if (card.resume != null) card.subtitle else null,

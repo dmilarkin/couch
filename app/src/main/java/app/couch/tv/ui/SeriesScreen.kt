@@ -51,6 +51,9 @@ import app.couch.tv.data.Progress
 import app.couch.tv.data.SeriesDetails
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import app.couch.tv.data.ArtService
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.delay
 
 @Composable
 fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
@@ -67,6 +70,38 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val playFocus = remember { FocusRequester() }
+    var art by remember { mutableStateOf<ArtService.Art?>(null) }
+    val watchedSet by app.repo.watched.collectAsState()
+    // Hold OK on an episode for its menu (mark watched, play from the start).
+    var menuFor by remember { mutableStateOf<EpisodeInfo?>(null) }
+
+    LaunchedEffect(d?.item?.id) {
+        val it = d?.item ?: return@LaunchedEffect
+        art = app.art.peek(it)
+        art = try {
+            app.art.get(it, needLogo = true) ?: art
+        } catch (e: Exception) {
+            art
+        }
+    }
+
+    // After a few seconds here, a quiet preview of the episode you're up to starts in the corner.
+    val upTo = d?.resume
+    val preview = rememberPreview(app, upTo?.episode?.id) {
+        val target = upTo ?: return@rememberPreview null
+        val r = app.repo.episodePlay(id, target.episode.id, resume = false) ?: return@rememberPreview null
+        val len = target.episode.durationSecs * 1000L
+        var start = maxOf(60_000L, target.positionMs)
+        if (len > 0) start = start.coerceAtMost((len - 120_000L).coerceAtLeast(0L))
+        r.url to start
+    }
+
+    suspend fun reload() {
+        app.repo.seriesDetails(id)?.let {
+            d = it
+            nav.details[id] = it
+        }
+    }
 
     // Back on this page: focus the episode you came from, otherwise the Play button.
     suspend fun focusStart() {
@@ -111,17 +146,27 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
     val seasons = info.seasons
     val current = seasons.firstOrNull { it.number == season } ?: seasons.firstOrNull()
 
+    val isWatched = item.groupKey in watchedSet
+
     fun playEpisode(ep: EpisodeInfo, resume: Boolean = true) {
-        scope.launchSafe { app.repo.episodePlay(item.id, ep.id, resume)?.let { nav.play(it) } }
+        scope.launchSafe {
+            val r = app.repo.episodePlay(item.id, ep.id, resume) ?: return@launchSafe
+            if (preview.canHandOff(r.url)) {
+                preview.expanding = true
+                delay(280)
+                preview.handOff()
+            }
+            nav.play(r)
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
-        Backdrop(meta?.backdrop ?: info.backdrop ?: item.backdrop ?: info.poster ?: item.poster)
+        Backdrop(art?.backdrop ?: meta?.backdrop ?: info.backdrop ?: item.backdrop ?: info.poster ?: item.poster)
         DetailsLayout(
             topPadding = 52.dp,
             top = {
-                Column(Modifier.padding(horizontal = ScreenPad).width(620.dp)) {
-                    Text(item.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 44.sp)
+                Column(Modifier.padding(horizontal = ScreenPad).width(520.dp)) {
+                    TitleArt(item.title, art?.logo)
                     Spacer(Modifier.height(8.dp))
                     MetaLine(
                         listOfNotNull(
@@ -163,6 +208,12 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     }
                     ActionButton(if (fav) "✓  My List" else "+  My List") {
                         scope.launchSafe { fav = app.repo.toggleFavorite(item.id) }
+                    }
+                    ActionButton(if (isWatched) "✓  Watched" else "Mark watched") {
+                        scope.launchSafe {
+                            app.repo.setWatched(item.id, !isWatched)
+                            reload()
+                        }
                     }
                     val trailer = info.trailer
                     if (!trailer.isNullOrBlank()) ActionButton("Trailer") { openTrailer(ctx, trailer) }
@@ -221,22 +272,87 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                                     focusedEp = ep
                                     nav.focusMemory["series-$id"] = ep.id
                                 },
+                                onLongClick = { menuFor = ep },
                             ) { playEpisode(ep) }
                         }
                     }
                 }
+                Text(
+                    "Hold OK on an episode to mark it, or its season, as watched",
+                    fontSize = 12.sp,
+                    color = Faint,
+                    modifier = Modifier.padding(start = ScreenPad, top = 10.dp),
+                )
+                val people = splitNames(info.cast ?: meta?.cast)
+                if (people.isNotEmpty()) {
+                    Spacer(Modifier.height(24.dp))
+                    PeopleChips(people) { nav.searchFor(it) }
+                }
             },
         )
+        PreviewWindow(preview)
+
+        menuFor?.let { ep ->
+            val done = details.progress[ep.id]?.finished == true
+            val seasonEps = seasons.firstOrNull { it.number == ep.season }?.episodes.orEmpty()
+            val seasonDone = seasonEps.isNotEmpty() && seasonEps.all { details.progress[it.id]?.finished == true }
+            val flat = seasons.filter { it.number > 0 }.flatMap { it.episodes }.ifEmpty { seasons.flatMap { it.episodes } }
+            val earlier = flat.takeWhile { it.id != ep.id }
+            val options = buildList {
+                add(Opt(EpAction.PlayFromStart, "Play from the start"))
+                add(Opt(if (done) EpAction.Unwatch else EpAction.Watch, if (done) "Mark as unwatched" else "Mark as watched"))
+                if (earlier.isNotEmpty()) add(Opt(EpAction.WatchEarlier, "Mark earlier episodes as watched", "${earlier.size} episodes before this one"))
+                add(
+                    Opt(
+                        if (seasonDone) EpAction.UnwatchSeason else EpAction.WatchSeason,
+                        if (seasonDone) "Mark season ${ep.season} as unwatched" else "Mark season ${ep.season} as watched",
+                    ),
+                )
+            }
+            SidePanel(
+                title = "S${ep.season} E${ep.number} · ${ep.title}",
+                options = options,
+                isSelected = { false },
+                onSelect = { a ->
+                    menuFor = null
+                    when (a) {
+                        EpAction.PlayFromStart -> playEpisode(ep, resume = false)
+                        else -> scope.launchSafe {
+                            when (a) {
+                                EpAction.Watch -> app.repo.setEpisodesWatched(item.id, listOf(ep.id), true)
+                                EpAction.Unwatch -> app.repo.setEpisodesWatched(item.id, listOf(ep.id), false)
+                                EpAction.WatchEarlier -> app.repo.setEpisodesWatched(item.id, earlier.map { it.id }, true)
+                                EpAction.WatchSeason -> app.repo.setEpisodesWatched(item.id, seasonEps.map { it.id }, true)
+                                EpAction.UnwatchSeason -> app.repo.setEpisodesWatched(item.id, seasonEps.map { it.id }, false)
+                                EpAction.PlayFromStart -> Unit
+                            }
+                            reload()
+                        }
+                    }
+                },
+                onDismiss = { menuFor = null },
+            )
+        }
     }
 }
 
+private enum class EpAction { PlayFromStart, Watch, Unwatch, WatchEarlier, WatchSeason, UnwatchSeason }
+
 @Composable
-private fun EpisodeCard(ep: EpisodeInfo, progress: Progress?, modifier: Modifier = Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun EpisodeCard(
+    ep: EpisodeInfo,
+    progress: Progress?,
+    modifier: Modifier = Modifier,
+    onFocus: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Column(Modifier.width(236.dp)) {
         Surface(
             onClick = onClick,
+            onLongClick = onLongClick,
             modifier = modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)

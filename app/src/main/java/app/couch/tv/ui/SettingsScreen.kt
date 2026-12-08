@@ -32,13 +32,16 @@ import app.couch.tv.AutoStart
 import app.couch.tv.BuildConfig
 import app.couch.tv.CrashLog
 import app.couch.tv.Updater
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.lazy.items
 import app.couch.tv.CouchApp
+import app.couch.tv.data.HomeLayout
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class SettingsPicker { PrefLang, SubLang, Ua, PermissionHelp }
+private enum class SettingsPicker { PrefLang, SubLang, Ua, PermissionHelp, HomeRows, HomeRow, Profile }
 
 val SUB_LANGS = listOf(
     "en" to "English", "fr" to "French", "es" to "Spanish", "de" to "German", "it" to "Italian",
@@ -64,6 +67,10 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
     val upd by app.updater.state.collectAsState()
     val scope = rememberCoroutineScope()
     var picker by remember { mutableStateOf<SettingsPicker?>(null) }
+    var homeGroup by remember { mutableStateOf<String?>(null) }
+    val profiles by app.profiles.state.collectAsState()
+    var profileFor by remember { mutableStateOf<String?>(null) }
+    var newProfile by remember { mutableStateOf("") }
     var langs by remember { mutableStateOf<List<String>>(emptyList()) }
     var counts by remember { mutableStateOf(Triple(0, 0, 0)) }
     val url = app.remoteUrl()
@@ -131,6 +138,52 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
                     picker = SettingsPicker.PrefLang
                 }
             }
+            item { Section("Home screen") }
+            item {
+                val hidden = cfg.homeHidden.size
+                SettingRow(
+                    "Arrange Home rows",
+                    (if (cfg.homeOrder.isEmpty()) "Usual order" else "Your order") + if (hidden > 0) ", $hidden hidden" else ", all shown",
+                ) { picker = SettingsPicker.HomeRows }
+            }
+            item { Section("Profiles") }
+            item {
+                ToggleRow(
+                    "Use profiles",
+                    if (profiles.enabled) {
+                        "Watching as ${profiles.currentProfile?.name ?: "?"}. Each person has their own Continue Watching, watched marks, lists and favorite channels."
+                    } else {
+                        "Off. Switch on so each person in the house gets their own Continue Watching, watched marks and lists."
+                    },
+                    profiles.enabled,
+                ) { app.profiles.setEnabled(!profiles.enabled) }
+            }
+            if (profiles.enabled) {
+                items(profiles.list, key = { "profile-" + it.id }) { p ->
+                    SettingRow(
+                        (if (p.id == profiles.current) "✓  " else "") + p.name,
+                        if (p.id == profiles.current) "Watching now" else "OK to switch, rename or remove",
+                    ) {
+                        profileFor = p.id
+                        picker = SettingsPicker.Profile
+                    }
+                }
+                item {
+                    TvTextField(
+                        newProfile,
+                        { newProfile = it },
+                        "Add a profile",
+                        placeholder = "Name, then press Done on the keyboard",
+                        imeAction = ImeAction.Done,
+                        onIme = {
+                            if (newProfile.isNotBlank()) {
+                                app.profiles.add(newProfile)
+                                newProfile = ""
+                            }
+                        },
+                    )
+                }
+            }
             item { Section("Startup") }
             item {
                 ToggleRow(
@@ -169,6 +222,24 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             }
             item { Section("Playback") }
             item {
+                ToggleRow(
+                    "Previews on movie and series pages",
+                    "Plays quietly in a window after a few seconds on a page",
+                    cfg.previews,
+                ) {
+                    app.prefs.update { it.copy(previews = !it.previews) }
+                }
+            }
+            item {
+                ToggleRow(
+                    "Match the video's frame rate",
+                    "Switches the TV to 24 Hz for films and 50 Hz for European TV, so motion is smooth. The screen may blink as it switches.",
+                    cfg.matchFrameRate,
+                ) {
+                    app.prefs.update { it.copy(matchFrameRate = !it.matchFrameRate) }
+                }
+            }
+            item {
                 ToggleRow("Play next episode automatically", null, cfg.autoplayNext) {
                     app.prefs.update { it.copy(autoplayNext = !it.autoplayNext) }
                 }
@@ -176,6 +247,25 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             item {
                 SettingRow("Subtitle language", SUB_LANGS.firstOrNull { it.first == cfg.subLang }?.second ?: cfg.subLang) {
                     picker = SettingsPicker.SubLang
+                }
+            }
+            item {
+                SettingRow("Subtitle size", listOf("Small", "Medium", "Large", "Extra large")[cfg.subSize.coerceIn(0, 3)]) {
+                    app.prefs.update { it.copy(subSize = (it.subSize + 1) % 4) }
+                }
+            }
+            item {
+                ToggleRow("Subtitles on a dark box", "Easier to read over bright scenes", cfg.subBox) {
+                    app.prefs.update { it.copy(subBox = !it.subBox) }
+                }
+            }
+            item {
+                ToggleRow(
+                    "Find subtitles automatically",
+                    "When a title has none in your language, Couch looks on OpenSubtitles. If you watch with subtitles on, the best match is switched on for you.",
+                    cfg.autoSubs,
+                ) {
+                    app.prefs.update { it.copy(autoSubs = !it.autoSubs) }
                 }
             }
             item {
@@ -263,6 +353,80 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
     }
 
     when (picker) {
+        SettingsPicker.HomeRows -> {
+            val groups = HomeLayout.ordered(cfg)
+            SidePanel(
+                title = "Home rows",
+                options = groups.mapIndexed { i, g ->
+                    Opt(g.id, "${i + 1}. ${g.label}", if (g.id in cfg.homeHidden) "Hidden" else "Shown")
+                } + Opt("__reset", "Back to the usual order", "And show every row"),
+                isSelected = { it !in cfg.homeHidden && it != "__reset" },
+                onSelect = { id ->
+                    if (id == "__reset") {
+                        app.prefs.update { it.copy(homeOrder = emptyList(), homeHidden = emptySet()) }
+                    } else {
+                        homeGroup = id
+                        picker = SettingsPicker.HomeRow
+                    }
+                },
+                onDismiss = { picker = null },
+                message = "OK on a row to show or hide it, or move it. Rows like Genres change from day to day and move together.",
+            )
+        }
+        SettingsPicker.HomeRow -> {
+            val id = homeGroup ?: "cw"
+            val groups = HomeLayout.ordered(cfg)
+            val pos = groups.indexOfFirst { it.id == id }
+            val shown = id !in cfg.homeHidden
+            SidePanel(
+                title = groups.getOrNull(pos)?.label ?: id,
+                options = listOf(
+                    Opt(0, if (shown) "Hide from Home" else "Show on Home"),
+                    Opt(-1, "Move up"),
+                    Opt(1, "Move down"),
+                    Opt(-100, "Move to the top"),
+                    Opt(100, "Done"),
+                ),
+                isSelected = { false },
+                onSelect = { v ->
+                    when (v) {
+                        0 -> app.prefs.update { c -> c.copy(homeHidden = if (id in c.homeHidden) c.homeHidden - id else c.homeHidden + id) }
+                        -1, 1 -> app.prefs.update { HomeLayout.move(it, id, v) }
+                        -100 -> app.prefs.update { c ->
+                            c.copy(homeOrder = listOf(id) + HomeLayout.ordered(c).map { it.id }.filter { it != id })
+                        }
+                        else -> picker = SettingsPicker.HomeRows
+                    }
+                },
+                onDismiss = { picker = SettingsPicker.HomeRows },
+                message = "Position ${pos + 1} of ${groups.size} · ${if (shown) "shown" else "hidden"}",
+            )
+        }
+        SettingsPicker.Profile -> {
+            val p = profiles.list.firstOrNull { it.id == profileFor }
+            if (p == null) {
+                picker = null
+            } else {
+                val current = p.id == profiles.current
+                SidePanel(
+                    title = p.name,
+                    options = listOfNotNull(
+                        if (current) null else Opt(0, "Switch to ${p.name}"),
+                        if (current) null else Opt(2, "Remove ${p.name}", "Deletes their watching data. Can't be undone."),
+                    ),
+                    isSelected = { false },
+                    onSelect = { v ->
+                        picker = null
+                        when (v) {
+                            0 -> scope.launchSafe { app.profiles.switchTo(p.id) }
+                            2 -> app.profiles.remove(p.id)
+                        }
+                    },
+                    onDismiss = { picker = null },
+                    message = if (current) "This is the profile in use. Rename profiles from your phone's Settings." else "Rename profiles from your phone's Settings.",
+                )
+            }
+        }
         SettingsPicker.PrefLang -> SidePanel(
             title = "Preferred language",
             options = (listOf(cfg.prefLang) + langs).distinct().map { Opt(it, it) },

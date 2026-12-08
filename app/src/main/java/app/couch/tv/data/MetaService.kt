@@ -25,6 +25,9 @@ data class MetaInfo(
     val tagline: String?,
     val cast: String?,
     val originalLanguage: String?,
+    /** The film series it belongs to, e.g. "The Godfather Collection". */
+    val collectionId: String? = null,
+    val collectionName: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("tmdbId", tmdbId ?: JSONObject.NULL)
@@ -42,6 +45,9 @@ data class MetaInfo(
         .put("tagline", tagline ?: JSONObject.NULL)
         .put("cast", cast ?: JSONObject.NULL)
         .put("originalLanguage", originalLanguage ?: JSONObject.NULL)
+        .put("collectionId", collectionId ?: JSONObject.NULL)
+        .put("collectionName", collectionName ?: JSONObject.NULL)
+        .put("coll", true)
 
     companion object {
         fun fromJson(o: JSONObject): MetaInfo {
@@ -62,6 +68,8 @@ data class MetaInfo(
                 tagline = o.str("tagline"),
                 cast = o.str("cast"),
                 originalLanguage = o.str("originalLanguage"),
+                collectionId = o.str("collectionId"),
+                collectionName = o.str("collectionName"),
             )
         }
     }
@@ -78,7 +86,9 @@ class MetaService(private val app: CouchApp) {
         if (key.isEmpty()) return@withContext null
         val cacheId = "meta:$kind:" + (tmdbId ?: "${TitleParser.normalize(title)}|$year")
         app.db.cache().get(cacheId)?.let { c ->
-            if (System.currentTimeMillis() - c.savedAt < 14L * 24 * 3600_000) {
+            // Entries saved before collections were tracked ("coll" missing) are looked up again.
+            val current = c.json == "{}" || c.json.contains("\"coll\"")
+            if (current && System.currentTimeMillis() - c.savedAt < 14L * 24 * 3600_000) {
                 return@withContext if (c.json == "{}") null else MetaInfo.fromJson(JSONObject(c.json))
             }
         }
@@ -112,6 +122,8 @@ class MetaService(private val app: CouchApp) {
             tagline = d.str("tagline"),
             cast = cast?.takeIf { it.isNotBlank() },
             originalLanguage = d.str("original_language"),
+            collectionId = d.optJSONObject("belongs_to_collection")?.optLong("id")?.takeIf { it > 0 }?.toString(),
+            collectionName = d.optJSONObject("belongs_to_collection")?.str("name"),
         )
         val omdb = cfg.omdbKey.trim()
         if (omdb.isNotEmpty() && imdb != null) {
@@ -143,6 +155,13 @@ class MetaService(private val app: CouchApp) {
         }
         app.db.cache().put(CacheEntry(cacheId, info.toJson().toString(), System.currentTimeMillis()))
         info
+    }
+
+    /** TMDB's id for a title ("movie" or "tv"), or null when there's no key or no match. Blocking. */
+    fun findTmdbId(type: String, title: String, year: Int): String? {
+        val key = app.prefs.config.value.tmdbKey.trim()
+        if (key.isEmpty()) return null
+        return searchId(key, type, title, year)
     }
 
     private fun searchId(key: String, type: String, title: String, year: Int): String? {

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.couch.tv.CouchApp
+import app.couch.tv.data.ArtService
 import app.couch.tv.data.BrowseOptions
 import app.couch.tv.data.Filter
 import app.couch.tv.data.Item
@@ -41,7 +42,7 @@ private enum class Picker { Category, Language, Decade, Genre, Sort }
 @Composable
 fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
     val sync by app.sync.state.collectAsState()
-    var filter by remember(kind) { mutableStateOf(nav.filters[kind] ?: Filter(kind)) }
+    var filter by remember(kind) { mutableStateOf(nav.filters[kind] ?: Filter(kind, hideWatched = app.prefs.config.value.hideWatched)) }
     var options by remember(kind) { mutableStateOf<BrowseOptions?>(null) }
     // Start from what this tab showed last time, so returning from a title keeps your place.
     val cached = nav.browseCache[kind]?.takeIf { it.filter == filter }
@@ -95,13 +96,18 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ActionButton("Category: ${catName ?: "All"}", small = true, selected = filter.categoryId != null) { picker = Picker.Category }
-            ActionButton("Language: ${filter.lang ?: "All"}", small = true, selected = filter.lang != null) { picker = Picker.Language }
-            ActionButton("Decade: ${filter.decade?.let { "${it}s" } ?: "All"}", small = true, selected = filter.decade != null) { picker = Picker.Decade }
-            ActionButton("Genre: ${filter.genre ?: "All"}", small = true, selected = filter.genre != null) { picker = Picker.Genre }
+            ActionButton(catName ?: "Category", small = true, selected = filter.categoryId != null) { picker = Picker.Category }
+            ActionButton(filter.lang ?: "Language", small = true, selected = filter.lang != null) { picker = Picker.Language }
+            ActionButton(filter.decade?.let { "${it}s" } ?: "Decade", small = true, selected = filter.decade != null) { picker = Picker.Decade }
+            ActionButton(filter.genre ?: "Genre", small = true, selected = filter.genre != null) { picker = Picker.Genre }
             ActionButton(filter.sort.label, small = true) { picker = Picker.Sort }
-            if (filter != Filter(kind)) {
-                ActionButton("Clear", small = true) { filter = Filter(kind) }
+            ActionButton(if (filter.hideWatched) "✓  Hiding watched" else "Hide watched", small = true, selected = filter.hideWatched) {
+                val on = !filter.hideWatched
+                filter = filter.copy(hideWatched = on)
+                app.prefs.update { it.copy(hideWatched = on) }
+            }
+            if (filter.copy(hideWatched = false) != Filter(kind)) {
+                ActionButton("Clear", small = true) { filter = Filter(kind, hideWatched = filter.hideWatched) }
             }
             Spacer(Modifier.weight(1f))
             Text(if (endReached) "${list.size} titles" else "", fontSize = 12.sp, color = Muted)
@@ -124,12 +130,13 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
                     Box(Modifier.width(118.dp)) {
                         PosterCard(
                             title = item.title,
-                            image = item.poster,
+                            image = ArtService.sharpen(item.poster),
                             modifier = if (item.id == remembered) Modifier.focusRequester(firstFocus) else Modifier,
                             width = 118.dp,
                             badge = if (item.quality == "4K") "4K" else null,
                             subcaption = item.lang,
                             year = item.year,
+                            item = item,
                             onFocus = { nav.focusMemory[memoryKey] = item.id },
                             onClick = { nav.open(item.id) },
                         )

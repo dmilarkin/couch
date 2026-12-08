@@ -100,6 +100,10 @@ interface ItemDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(items: List<Item>)
 
+    /** A channel by its number, for typing a number on the remote. */
+    @Query("SELECT * FROM items WHERE kind = 'live' AND hidden = 0 AND num = :num ORDER BY id LIMIT 1")
+    suspend fun liveByNumber(num: Int): Item?
+
     @Query("DELETE FROM items WHERE kind = :kind AND syncId != :syncId")
     suspend fun deleteStale(kind: String, syncId: Long)
 
@@ -180,6 +184,19 @@ interface ProgressDao {
 
     @Query("DELETE FROM progress WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("DELETE FROM progress WHERE itemId = :itemId")
+    suspend fun deleteFor(itemId: String)
+
+    /** "mg:<group>" for finished movies, "sd:<group>" for series watched to the end. */
+    @Query("SELECT * FROM progress")
+    suspend fun all(): List<Progress>
+
+    @Query("DELETE FROM progress")
+    suspend fun clearAll()
+
+    @Query("SELECT id FROM progress WHERE finished = 1 AND (id LIKE 'mg:%' OR id LIKE 'sd:%')")
+    suspend fun watchedKeys(): List<String>
 }
 
 @Dao
@@ -195,6 +212,9 @@ interface FavoriteDao {
 
     @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
     suspend fun all(): List<Favorite>
+
+    @Query("DELETE FROM favorites")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -210,6 +230,9 @@ interface WatchlistDao {
 
     @Query("SELECT * FROM watchlist ORDER BY addedAt DESC")
     suspend fun all(): List<Watchlist>
+
+    @Query("DELETE FROM watchlist")
+    suspend fun clearAll()
 }
 
 @Dao

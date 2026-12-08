@@ -62,6 +62,7 @@
   .card .s { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.55); }
   .bar i { display: block; height: 100%; background: var(--accent); }
+  .wb { position: absolute; top: 5px; left: 5px; width: 18px; height: 18px; border-radius: 50%; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
   .badge { position: absolute; top: 5px; right: 5px; background: rgba(0,0,0,.7); color: #fff; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 12px; padding: 0 16px; }
   .grid .card { width: auto; }
@@ -123,6 +124,18 @@
   .toggle.on { background: var(--green); }
   .toggle.on::after { left: 22px; }
   .hint { font-size: 12px; color: var(--faint); margin-top: 6px; }
+  .mini { position: fixed; left: 8px; right: 8px; bottom: calc(58px + var(--safe-b)); z-index: 9; background: rgba(44,44,46,.94);
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-radius: 14px; padding: 8px 12px 10px; }
+  .mini.hidden { display: none; }
+  .mini .top { display: flex; align-items: center; gap: 10px; }
+  .mini .ttl { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .sub { font-size: 11px; color: var(--muted); }
+  .mini .pp { width: 36px; height: 36px; border-radius: 50%; background: var(--text); color: #000; font-weight: 700; flex: 0 0 auto; }
+  .mini input[type=range] { margin-top: 6px; width: 100%; }
+  .mini input[type=range]::-webkit-slider-runnable-track { background: rgba(255,255,255,.22); }
+  body.hasmini { padding-bottom: calc(150px + var(--safe-b)); }
+  .ib { width: 34px; height: 30px; border-radius: 8px; background: var(--card2); font-size: 13px; flex: 0 0 auto; }
+  .ib:disabled { opacity: .3; }
 </style>
 </head>
 <body>
@@ -130,6 +143,7 @@
 <nav class="tabs" id="tabs" style="display:none"></nav>
 <div class="sheet hidden" id="sheet"></div>
 <div class="toast" id="toast"></div>
+<div class="mini hidden" id="mini"><div class="top"><button class="pp" id="miniPP">▶</button><div style="flex:1;min-width:0"><div class="ttl" id="miniTitle"></div><div class="sub" id="miniSub"></div></div><button class="btn small" id="miniOpen">Remote</button></div><input type="range" id="miniSeek" min="0" max="1000" value="0"></div>
 
 <script>
 "use strict";
@@ -194,7 +208,7 @@ function renderTabs(show) {
 }
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) setTab(b.dataset.tab); });
 
-function setTab(t) { tab = t; render(); }
+function setTab(t) { tab = t; render(); if (typeof drawMini === "function") drawMini(); }
 function render() {
   stopPoll(); renderToken++;
   renderTabs(true);
@@ -212,20 +226,26 @@ function ago(t) {
 function cardHtml(c, opts = {}) {
   const wide = opts.wide || c.wide;
   const prog = c.progress > 0 ? `<div class="bar"><i style="width:${Math.max(3, Math.min(100, c.progress * 100))}%"></i></div>` : "";
-  const badge = c.quality === "4K" ? `<span class="badge">4K</span>` : "";
+  const badge = c.badge ? `<span class="badge">${esc(c.badge)}</span>` : c.quality === "4K" ? `<span class="badge">4K</span>` : "";
   const showYear = !wide && !c.resume && c.year > 0;
   const sub = showYear ? (c.lang || "") : (c.subtitle || [c.year > 0 ? c.year : "", c.lang || ""].filter(Boolean).join(" · "));
   const title = `<span class="tt">${esc(c.title)}</span>` + (showYear ? `<span class="yr">${c.year}</span>` : "");
   return `<button class="card ${wide ? "wide" : ""}" data-id="${esc(c.id)}" data-ep="${esc(c.episodeId || "")}" data-resume="${c.resume ? 1 : ""}">
-    <div class="img">${esc(c.title)}${img(c.image || c.poster)}${badge}${prog}</div>
+    <div class="img">${esc(c.title)}${img(c.image || c.poster)}${badge}${c.watched ? `<span class="wb">✓</span>` : ""}${prog}</div>
     <div class="t">${title}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</button>`;
 }
 app.addEventListener("click", e => {
   const c = e.target.closest(".card[data-id]");
   if (!c) return;
   if (c.dataset.resume) return play({ id: c.dataset.id, episodeId: c.dataset.ep || null });
+  if (c.dataset.id.startsWith("surprise:")) return surprise(c.dataset.id.slice(9));
   openItem(c.dataset.id);
 });
+
+async function surprise(kind) {
+  try { const r = await api("/api/surprise?kind=" + encodeURIComponent(kind)); openItem(r.id); }
+  catch (e) { toast(e.message); }
+}
 
 async function play(body) {
   try {
@@ -277,10 +297,20 @@ function syncLine(s) {
 }
 async function renderHome() {
   const my = renderToken;
-  view(`<h1>Couch</h1><div id="banner"></div><div id="rows"><div class="spinner"></div></div>`);
+  view(`<h1>Couch</h1><div id="who"></div><div id="banner"></div><div id="rows"><div class="spinner"></div></div>`);
   try {
     state = await api("/api/state");
     if (my !== renderToken) return;
+    const pr = state.profiles || {};
+    if (pr.enabled && (pr.list || []).length > 1) {
+      $("#who").innerHTML = `<div class="hscroll" style="margin:0 0 6px;display:flex;gap:8px;overflow-x:auto">${pr.list.map(p =>
+        `<button class="btn small ${p.id === pr.current ? "primary" : ""}" data-prof="${esc(p.id)}">${esc(p.name)}</button>`).join("")}</div>`;
+      $$("[data-prof]").forEach(b => b.onclick = async () => {
+        if (b.dataset.prof === pr.current) return;
+        toast("Switching…");
+        try { await api("/api/profiles", { action: "switch", id: b.dataset.prof }); render(); } catch (e) { toast(e.message); }
+      });
+    }
     if (state.sync.running) {
       $("#banner").innerHTML = `<div class="banner"><b>Your TV is updating the library</b><span class="small muted">${syncLine(state.sync)}</span></div>`;
       pollTimer = setInterval(async () => {
@@ -335,12 +365,20 @@ async function renderBrowse() {
       f += sel("f-decade", "Any decade", o.decades.slice().reverse().map(d => [d, d + "s"]), browse.decade);
       f += sel("f-genre", "All genres", o.genres.map(g => [g, g]), browse.genre);
       f += `<select id="f-sort">${o.sorts.map(s => `<option value="${s.id}" ${browse.sort === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>`;
+      f += `<select id="f-watched"><option value="">Show watched</option><option value="1" ${hideWatched() ? "selected" : ""}>Hide watched</option></select>`;
     } else {
       f += sel("f-lang", "All languages", o.langs.map(l => [l, l]), browse.lang);
     }
     $("#filters").innerHTML = f;
     const bind = (id, key) => { const el = $("#" + id); if (el) el.onchange = () => { browse[key] = el.value; loadBrowse(true); }; };
     bind("f-cat", "cat"); bind("f-lang", "lang"); bind("f-decade", "decade"); bind("f-genre", "genre"); bind("f-sort", "sort");
+    const fw = $("#f-watched");
+    if (fw) fw.onchange = async () => {
+      const on = fw.value === "1";
+      if (state && state.settings) state.settings.hideWatched = on;
+      try { await api("/api/settings", { hideWatched: on }); } catch (e) {}
+      loadBrowse(true);
+    };
     await loadBrowse(true);
   } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -371,11 +409,15 @@ async function renderDiscover() {
   } catch (e) { $("#grid").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
+// Shared with the TV: the Movies and Series tabs leave out what you've watched.
+function hideWatched() { return !!(state && state.settings && state.settings.hideWatched); }
+
 async function loadBrowse(reset) {
   const my = renderToken;
   if (reset) { browse.items = []; $("#grid").innerHTML = `<div class="spinner"></div>`; }
   const p = new URLSearchParams({ kind: browse.kind, offset: browse.items.length, sort: browse.sort });
   ["cat", "lang", "decade", "genre"].forEach(k => { if (browse[k]) p.set(k, browse[k]); });
+  if (browse.kind !== "live" && hideWatched()) p.set("hideWatched", "1");
   const d = await api("/api/browse?" + p.toString());
   if (my !== renderToken) return;
   browse.items = browse.items.concat(d.items); browse.more = d.more;
@@ -403,7 +445,19 @@ async function doSearch(v) {
     if (my !== renderToken || v !== searchQ) return;
     const sec = (t, list) => list.length ? `<h2>${t}</h2><div class="grid">${list.map(i => cardHtml(i)).join("")}</div>` : "";
     const html = sec("Movies", d.movies) + sec("Series", d.series) + sec("Channels", d.live);
-    $("#results").innerHTML = html || `<div class="empty">No matches.</div>`;
+    $("#results").innerHTML = `<div id="peopleTop"></div>${html}<div id="peopleEnd"></div>` + (html ? "" : `<div class="empty" id="noMatch">No matches.</div>`);
+    // Actors and directors load after the titles (they come from TMDB).
+    if (v.trim().length >= 3) {
+      const p = await api("/api/people?q=" + encodeURIComponent(v)).catch(e => ({ rows: [], note: e.message }));
+      if (my !== renderToken || v !== searchQ) return;
+      const norm = s => s.toLowerCase().normalize("NFD").replace(/[^a-z0-9 ]/g, "");
+      const rowHtml = r => `<h2>${esc(r.title)}</h2><div class="hscroll">${r.cards.map(c => cardHtml(c)).join("")}</div>`;
+      const strong = p.rows.filter(r => norm(r.title).includes(norm(v)));
+      const weak = p.rows.filter(r => !strong.includes(r));
+      $("#peopleTop").innerHTML = strong.map(rowHtml).join("");
+      $("#peopleEnd").innerHTML = weak.map(rowHtml).join("") + (p.note ? `<p class="small wrap">${esc(p.note)}</p>` : "");
+      if (p.rows.length && $("#noMatch")) $("#noMatch").remove();
+    }
   } catch (e) { $("#results").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -436,8 +490,12 @@ async function openItem(id) {
   const hero = `<div class="hero" style="background-image:url('${esc(d.backdrop || it.poster || "")}')"></div>`;
   const meta = [it.year > 0 ? it.year : "", d.runtimeMin > 0 ? (d.runtimeMin >= 60 ? Math.floor(d.runtimeMin / 60) + "h " + (d.runtimeMin % 60) + "m" : d.runtimeMin + "m") : "", d.genre || it.genre || "", it.lang || "", it.quality || ""].filter(Boolean).join(" · ");
   const fav = `<button class="btn small" id="plan">${d.planned ? "✓ Plan to Watch" : "+ Plan to Watch"}</button>` +
-    `<button class="btn small" id="fav">${d.favorite ? "✓ In My List" : "+ My List"}</button>`;
-  let body = `${hero}<h1>${esc(it.title)}</h1><p>${esc(meta)}</p>${ratingChips(d)}<p style="color:#ddd">${esc(d.plot || "")}</p>${d.cast ? `<p class="small">${esc(d.cast)}</p>` : ""}`;
+    `<button class="btn small" id="fav">${d.favorite ? "✓ In My List" : "+ My List"}</button>` +
+    `<button class="btn small" id="watchedBtn">${d.watched ? "✓ Watched" : "Mark watched"}</button>`;
+  // Cast and director: tap a name to see their films in your library.
+  const names = [d.director, d.cast].filter(Boolean).join(",").split(",").map(s => s.trim()).filter((s, i, a) => s.length > 1 && a.indexOf(s) === i).slice(0, 10);
+  const people = names.length ? `<div class="hscroll" style="gap:8px;margin:4px 0 8px">${names.map(n => `<button class="btn small" data-person="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : "";
+  let body = `${hero}<h1>${esc(it.title)}</h1><p>${esc(meta)}</p>${ratingChips(d)}<p style="color:#ddd">${esc(d.plot || "")}</p>${people}`;
 
   if (it.kind === "movie") {
     const p = d.progress;
@@ -460,6 +518,7 @@ async function openItem(id) {
       <div class="row" style="margin-top:12px">${fav}</div>
       ${(d.versions || []).length > 1 ? `<label>Version</label><select id="seriesVer">${d.versions.map(v => `<option value="${esc(v.id)}" ${v.id === it.id ? "selected" : ""}>${esc(v.label)}</option>`).join("")}</select>` : ""}
       ${seasons.length > 1 ? `<label>Season</label><select id="season">${seasons.map(s => `<option value="${s.number}" ${s.number === cur ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : ""}
+      <div style="height:10px"></div><button class="btn small" id="seasonWatched"></button>
       </div><div id="eps" style="margin-top:8px"></div>`;
     sheet(body);
     const drawEps = n => {
@@ -472,6 +531,14 @@ async function openItem(id) {
           <div class="sub" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(e.plot || (e.durationSecs ? Math.round(e.durationSecs / 60) + " min" : ""))}</div></div><span style="font-size:20px">▶</span></button>`;
       }).join("");
       $$("#eps .ep").forEach(b => b.onclick = () => play({ id: it.id, episodeId: b.dataset.ep }));
+      // Whole season watched or not, for episodes seen somewhere else.
+      const allDone = s.episodes.length > 0 && s.episodes.every(e => e.finished);
+      const sw = $("#seasonWatched");
+      sw.textContent = allDone ? `Mark ${s.name || "season"} as unwatched` : `Mark ${s.name || "season"} as watched`;
+      sw.onclick = async () => {
+        try { await api("/api/watched", { id: it.id, watched: !allDone, episodes: s.episodes.map(e => e.id) }); toast("Saved"); openItem(it.id); }
+        catch (e) { toast(e.message); }
+      };
     };
     drawEps(cur);
     if ($("#season")) $("#season").onchange = e => drawEps(e.target.value);
@@ -480,6 +547,15 @@ async function openItem(id) {
   const pl = $("#plan");
   if (pl) pl.onclick = async () => {
     try { const r = await api("/api/plan", { id: it.id }); pl.textContent = r.planned ? "✓ Plan to Watch" : "+ Plan to Watch"; } catch (e) { toast(e.message); }
+  };
+  $$("[data-person]").forEach(b => b.onclick = () => { closeSheet(); searchQ = b.dataset.person; setTab("search"); });
+  const wb = $("#watchedBtn");
+  if (wb) wb.onclick = async () => {
+    try {
+      await api("/api/watched", { id: it.id, watched: !d.watched });
+      toast(d.watched ? "Marked as unwatched" : "Marked as watched");
+      openItem(it.id);
+    } catch (e) { toast(e.message); }
   };
   const vs = $("#seriesVer");
   if (vs) vs.onchange = () => openItem(vs.value);
@@ -505,17 +581,25 @@ function renderRemote() {
       box.innerHTML = `<div class="np"><div class="art" id="npArt"></div><div class="info" id="npInfo"></div></div>
       <div class="wrap" id="scrubWrap"><input type="range" id="scrub" min="0" max="1000" value="0"><div class="row small muted" style="justify-content:space-between"><span id="tPos"></span><span id="tLeft"></span></div></div>
       <div class="remote" id="pad"></div>
+      <div class="wrap" id="chWrap" style="margin-top:12px"><label>Go to channel</label><div class="row"><input id="chNum" type="number" inputmode="numeric" min="1" placeholder="Channel number" style="max-width:170px"><button class="btn small" id="chGo">Go</button></div></div>
       <div class="wrap" id="speedWrap"><label>Speed</label><div class="row" id="speeds"></div></div>
-      <div class="wrap" style="margin-top:16px"><label>Subtitles</label><div class="row" id="subs"></div></div>
+      <div class="wrap" style="margin-top:16px"><label>Subtitles</label><div class="row" id="subs"></div><div id="subExtra" style="margin-top:10px"></div></div>
       <div class="wrap" style="margin-top:16px"><div class="row" id="extra"></div></div>`;
       const sc = $("#scrub");
       sc.oninput = () => { seeking = true; const s = state.nowPlaying; if (s) $("#tPos").textContent = fmt(sc.value / 1000 * s.durationMs); };
       sc.onchange = async () => { const s = state.nowPlaying; if (s) await ctl("seekTo", (sc.value / 1000 * s.durationMs) / 1000); seeking = false; };
+      const go = async () => {
+        const n = parseInt($("#chNum").value, 10); if (!n) return;
+        try { const r = await api("/api/channel", { num: n }); toast(r.note || "Changing channel"); $("#chNum").value = ""; } catch (e) { toast(e.message); }
+      };
+      $("#chGo").onclick = go;
+      $("#chNum").onkeydown = e => { if (e.key === "Enter") go(); };
     }
     $("#npArt").style.backgroundImage = np.image ? `url('${np.image.replace(/'/g, "%27")}')` : "";
     $("#npInfo").innerHTML = `<div style="font-weight:700;font-size:18px">${esc(np.title)}</div><div class="small muted">${esc(np.subtitle || "")}</div>`;
     $("#scrubWrap").style.display = live ? "none" : "";
     $("#speedWrap").style.display = live ? "none" : "";
+    $("#chWrap").style.display = live || np.kind === "catchup" ? "" : "none";
     if (!live && !seeking && np.durationMs > 0) {
       $("#scrub").value = Math.round(np.positionMs / np.durationMs * 1000);
       $("#tPos").textContent = fmt(np.positionMs); $("#tLeft").textContent = "-" + fmt(np.durationMs - np.positionMs);
@@ -533,6 +617,12 @@ function renderRemote() {
         ? subs.map(s => `<button class="btn small ${s.selected ? "primary" : ""}" data-c="subsOn:${s.index}">${esc(s.label)}</button>`).join("")
         : `<button class="btn small" data-c="subsOn:-1">On</button>`) +
       `<button class="btn small" data-c="subsSearch">Find online…</button>`;
+    const sizes = ["Small", "Medium", "Large", "Extra large"];
+    $("#subExtra").innerHTML = live ? "" :
+      `<div class="row"><span class="small muted" style="width:52px">Size</span><button class="btn small" data-c="subSize:-1">A−</button><span class="small" style="min-width:74px;text-align:center">${sizes[np.subSize ?? 1] || ""}</span><button class="btn small" data-c="subSize:1">A+</button></div>` +
+      (np.subOffsetMs !== null && np.subOffsetMs !== undefined
+        ? `<div class="row" style="margin-top:8px"><span class="small muted" style="width:52px">Timing</span><button class="btn small" data-c="subShift:-500">−0.5 s</button><span class="small" style="min-width:74px;text-align:center">${np.subOffsetMs === 0 ? "in sync" : (np.subOffsetMs > 0 ? "+" : "") + (np.subOffsetMs / 1000).toFixed(1) + " s"}</span><button class="btn small" data-c="subShift:500">+0.5 s</button></div>`
+        : "");
     $("#extra").innerHTML = (np.hasNext ? `<button class="btn small" data-c="next">Next episode</button>` : "") +
       `<button class="btn small" data-c="stop" style="color:var(--red)">Stop</button>`;
   };
@@ -593,8 +683,33 @@ async function renderSettings() {
       <label>Player identity (try another if streams are refused)</label><select id="userAgent">${opt(UAS.some(u => u[0] === s.userAgent) ? UAS : UAS.concat([[s.userAgent, s.userAgent]]), s.userAgent)}</select>
     </div>
     <div class="list" style="margin-top:10px">
+      ${toggle("previews", s.previews !== false, "Previews on movie and series pages", "Plays quietly in a window on the TV after a few seconds on a page")}
       ${toggle("autoplayNext", s.autoplayNext, "Play next episode automatically")}
+      ${toggle("matchFrameRate", s.matchFrameRate !== false, "Match the video's frame rate", "24 Hz for films, 50 Hz for European TV, so motion is smooth. The TV may blink as it switches")}
       ${toggle("showAdult", s.showAdult, "Show adult categories", "The library refreshes when you change this")}
+    </div>
+
+    <h3>Subtitles</h3>
+    <div class="list" style="padding:4px 14px 14px">
+      <label>Text size</label><select id="subSize">${opt([["0", "Small"], ["1", "Medium"], ["2", "Large"], ["3", "Extra large"]], String(s.subSize ?? 1))}</select>
+    </div>
+    <div class="list" style="margin-top:10px">
+      ${toggle("subBox", !!s.subBox, "Subtitles on a dark box", "Easier to read over bright scenes")}
+      ${toggle("autoSubs", s.autoSubs !== false, "Find subtitles automatically", "When a title has none in your language, the TV looks on OpenSubtitles. If you watch with subtitles on, the best match is switched on for you")}
+    </div>
+
+    <h3>Home screen</h3>
+    <p class="small muted" style="margin:0 16px 8px">Show, hide and reorder the rows on the TV's Home. Rows that change daily, like Genres, move together.</p>
+    <div class="list" id="homeRows"><div class="item"><div class="grow muted">Loading…</div></div></div>
+
+    <h3>Profiles</h3>
+    <div class="list" id="profiles"></div>
+
+    <h3>Backup</h3>
+    <div class="list" style="padding:4px 14px 14px">
+      <p class="small" style="margin:8px 0 12px">Saves your login, keys, settings, what you've watched, your lists, favorite channels and profiles to a file on this phone. Restore it on a new TV, or after a reinstall. Keep the file private: it has your passwords in it.</p>
+      <div class="row"><a class="btn small" href="/api/backup.json?t=${encodeURIComponent(TOKEN || "")}" download>Download backup</a>
+      <label class="btn small">Restore from a file<input type="file" id="restoreFile" accept=".json,application/json" style="display:none"></label></div>
     </div>
 
     <h3>Ratings, artwork and subtitles (all free, all optional)</h3>
@@ -653,6 +768,16 @@ async function renderSettings() {
     } catch (e) { toast(e.message); }
   };
   ["prefLang", "subLang", "liveFormat", "userAgent"].forEach(id => { $("#" + id).onchange = e => save({ [id]: e.target.value }); });
+  $("#subSize").onchange = e => save({ subSize: Number(e.target.value) });
+  drawProfiles(state.profiles || {});
+  api("/api/home/layout", {}).then(r => { if (my === renderToken) drawHomeRows(r); }).catch(() => {});
+  $("#restoreFile").onchange = async e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    let data;
+    try { data = JSON.parse(await f.text()); } catch (err) { toast("That file isn't a Couch backup"); return; }
+    if (!confirm("Restore this backup on the TV? Settings and keys are replaced. Watch history and lists are merged with what's on the TV.")) { e.target.value = ""; return; }
+    try { const r = await api("/api/restore", data); toast(r.note || "Restored"); renderSettings(); } catch (err) { toast(err.message); }
+  };
   $$("[data-toggle]").forEach(b => b.onclick = () => {
     const k = b.dataset.toggle; const t = $(".toggle", b); const on = !t.classList.contains("on");
     t.classList.toggle("on", on); save({ [k]: on });
@@ -669,6 +794,77 @@ async function renderSettings() {
     });
   };
 }
+
+function drawHomeRows(r) {
+  const box = $("#homeRows"); if (!box) return;
+  const rows = r.rows || [];
+  box.innerHTML = rows.map((g, i) => `<div class="item"><div class="grow" style="${g.shown ? "" : "opacity:.45"}">${esc(g.label)}</div>
+      <button class="ib" data-hm="${esc(g.id)}:-1" ${i === 0 ? "disabled" : ""}>▲</button><button class="ib" data-hm="${esc(g.id)}:1" ${i === rows.length - 1 ? "disabled" : ""}>▼</button>
+      <button data-hs="${esc(g.id)}" aria-label="Show" style="flex:0 0 auto;margin-left:4px"><span class="toggle ${g.shown ? "on" : ""}" style="display:block"></span></button></div>`).join("") +
+    (r.custom ? `<button class="item" id="homeReset"><div class="grow muted">Back to the usual order, everything shown</div></button>` : "");
+  const send = async body => { try { drawHomeRows(await api("/api/home/layout", body)); } catch (e) { toast(e.message); } };
+  $$("[data-hm]", box).forEach(b => b.onclick = () => { const [id, d] = b.dataset.hm.split(":"); send({ id, move: Number(d) }); });
+  $$("[data-hs]", box).forEach(b => b.onclick = () => { const on = $(".toggle", b).classList.contains("on"); send({ id: b.dataset.hs, show: !on }); });
+  const rs = $("#homeReset", box); if (rs) rs.onclick = () => send({ reset: true });
+}
+
+function drawProfiles(p) {
+  const box = $("#profiles"); if (!box) return;
+  const list = p.list || [];
+  let html = `<button class="item" id="profOn"><div class="grow"><div>Use profiles</div><div class="sub">${p.enabled
+    ? "Each person has their own Continue Watching, watched marks, lists and favorite channels. The TV asks who's watching when it opens."
+    : "Off. Switch on so each person in the house gets their own Continue Watching and lists."}</div></div><span class="toggle ${p.enabled ? "on" : ""}"></span></button>`;
+  if (p.enabled) {
+    html += list.map(x => `<div class="item"><div class="grow"><div>${x.id === p.current ? "✓ " : ""}${esc(x.name)}</div><div class="sub">${x.id === p.current ? "Watching now" : ""}</div></div>
+      ${x.id === p.current ? "" : `<button class="btn small" data-pa="switch:${esc(x.id)}">Switch</button>`}
+      <button class="btn small" data-pa="rename:${esc(x.id)}">Rename</button>
+      ${x.id === p.current ? "" : `<button class="btn small" data-pa="remove:${esc(x.id)}" style="color:var(--red)">Remove</button>`}</div>`).join("");
+    html += `<div class="item"><input id="newProf" placeholder="New profile name" style="flex:1"><button class="btn small" id="addProf">Add</button></div>`;
+  }
+  box.innerHTML = html;
+  const send = async (body, msg) => { try { const r = await api("/api/profiles", body); if (msg) toast(msg); drawProfiles(r.profiles); } catch (e) { toast(e.message); } };
+  $("#profOn").onclick = () => send({ action: p.enabled ? "disable" : "enable" });
+  const add = $("#addProf");
+  if (add) add.onclick = () => { const n = $("#newProf").value.trim(); if (n) send({ action: "add", name: n }, "Added " + n); };
+  $$("[data-pa]", box).forEach(b => b.onclick = () => {
+    const [action, id] = b.dataset.pa.split(":");
+    const cur = list.find(x => x.id === id) || {};
+    if (action === "rename") { const n = prompt("New name", cur.name || ""); if (n && n.trim()) send({ action, id, name: n.trim() }); }
+    else if (action === "remove") { if (confirm(`Remove ${cur.name}? Their watch history and lists are deleted.`)) send({ action, id }, "Removed"); }
+    else send({ action, id }, "Switched to " + (cur.name || "profile"));
+  });
+}
+
+// ---------------------------------------------------------------- mini player (every tab but Remote)
+let miniSeeking = false;
+const mini = $("#mini");
+$("#miniPP").onclick = () => ctl("toggle");
+$("#miniOpen").onclick = () => setTab("remote");
+$("#miniSeek").oninput = () => { miniSeeking = true; };
+$("#miniSeek").onchange = async e => {
+  const np = state && state.nowPlaying;
+  if (np && np.durationMs > 0) await ctl("seekTo", (e.target.value / 1000 * np.durationMs) / 1000);
+  miniSeeking = false;
+};
+function drawMini() {
+  const np = state && state.nowPlaying;
+  const show = !!np && tab !== "remote" && !document.body.classList.contains("notabs");
+  mini.classList.toggle("hidden", !show);
+  document.body.classList.toggle("hasmini", show);
+  if (!show) return;
+  const live = np.kind === "live";
+  $("#miniPP").textContent = np.playing ? "❚❚" : "▶";
+  $("#miniTitle").textContent = np.title || "";
+  $("#miniSub").textContent = live ? (np.subtitle || "Live") : (np.durationMs > 0 ? fmt(np.positionMs) + " / " + fmt(np.durationMs) : (np.subtitle || ""));
+  const sk = $("#miniSeek");
+  sk.style.display = live || !(np.durationMs > 0) ? "none" : "";
+  if (!miniSeeking && np.durationMs > 0) sk.value = Math.round(np.positionMs / np.durationMs * 1000);
+}
+(function miniLoop() {
+  const next = () => setTimeout(miniLoop, !state ? 1000 : state.nowPlaying ? 2000 : 6000);
+  if (document.hidden || tab === "remote" || !state || !state.configured) { drawMini(); return next(); }
+  api("/api/state").then(s => { state = s; drawMini(); }).catch(() => {}).finally(next);
+})();
 
 // ---------------------------------------------------------------- library filter
 const flt = { data: null, hiddenLangs: new Set(), hiddenCats: new Set(), kind: "lang", q: "", dirty: false };

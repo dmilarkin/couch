@@ -38,7 +38,17 @@ data class Creds(val server: String, val username: String, val password: String)
 
 class XtreamException(message: String) : Exception(message)
 
-data class EpgEntry(val title: String, val description: String, val start: Long, val end: Long)
+data class EpgEntry(
+    val title: String,
+    val description: String,
+    /** Unix seconds. */
+    val start: Long,
+    val end: Long,
+    /** The provider's own clock for the start ("2026-12-08 20:00:00"), which catch-up links need. */
+    val startLocal: String? = null,
+    /** The provider keeps a recording of this programme (catch-up). */
+    val archived: Boolean = false,
+)
 
 data class VodInfo(
     val plot: String?,
@@ -205,6 +215,32 @@ class Xtream(private val http: OkHttpClient, val creds: Creds) {
                 end = (e.str("stop_timestamp") ?: e.str("end_timestamp"))?.toLongOrNull() ?: 0L,
             )
         }
+    }
+
+    /** The whole guide for a channel, past programmes included (for catch-up). */
+    fun fullEpg(streamId: Long): List<EpgEntry> {
+        val obj = json("get_simple_data_table", mapOf("stream_id" to streamId.toString())) as? JSONObject ?: return emptyList()
+        val arr = obj.optJSONArray("epg_listings") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val e = arr.optJSONObject(i) ?: return@mapNotNull null
+            EpgEntry(
+                title = b64(e.str("title")),
+                description = b64(e.str("description")),
+                start = e.str("start_timestamp")?.toLongOrNull() ?: 0L,
+                end = (e.str("stop_timestamp") ?: e.str("end_timestamp"))?.toLongOrNull() ?: 0L,
+                startLocal = e.str("start"),
+                archived = e.str("has_archive") == "1",
+            )
+        }.sortedBy { it.start }
+    }
+
+    /**
+     * A recorded programme (catch-up). start is the provider's clock ("2026-12-08 20:00:00").
+     * Xtream's usual form: /timeshift/user/pass/minutes/2026-12-08:20-00/id.ts
+     */
+    fun catchupUrl(streamId: Long, start: String, minutes: Int): String {
+        val t = start.trim().replace(" ", ":").substringBeforeLast(":").replace(Regex("""(\d{2}):(\d{2})$"""), "$1-$2")
+        return "$root/timeshift/${creds.username}/${creds.password}/$minutes/$t/$streamId.ts"
     }
 
     fun streamUrl(kind: String, id: String, ext: String?): String {

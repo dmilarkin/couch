@@ -3,6 +3,7 @@ package app.couch.tv.data
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.random.Random
 
@@ -31,6 +32,22 @@ data class Config(
     val requirePairing: Boolean = false,
     /** Open Couch automatically when the TV turns on or wakes from standby. */
     val autoStart: Boolean = false,
+    /** Play a quiet preview in a window on movie and series pages. */
+    val previews: Boolean = true,
+    /** Movies and Series tabs leave out what you've watched. */
+    val hideWatched: Boolean = false,
+    /** Switch the TV's refresh rate to suit the video (24 Hz films, 50 Hz European TV). */
+    val matchFrameRate: Boolean = true,
+    /** Subtitle text size: 0 small, 1 medium, 2 large, 3 extra large. */
+    val subSize: Int = 1,
+    /** Subtitles on a dark box instead of outlined text. */
+    val subBox: Boolean = false,
+    /** Get subtitles in your language from OpenSubtitles when a title has none. */
+    val autoSubs: Boolean = true,
+    /** Home rows in your order (ids); rows not listed follow in their usual place. */
+    val homeOrder: List<String> = emptyList(),
+    /** Home rows you switched off. */
+    val homeHidden: Set<String> = emptySet(),
 ) {
     val isConfigured: Boolean get() = server.isNotBlank() && username.isNotBlank()
 
@@ -77,6 +94,17 @@ data class Account(
 }
 
 class Prefs(ctx: Context) {
+    companion object {
+        /** Passing state that shouldn't travel to another TV or be restored over newer values. */
+        val NOT_BACKED_UP = setOf(
+            "osToken", "osTokenAt", "remoteToken", "lastSync", "catalogVersion", "omdbDay", "omdbUsed",
+            "keyCheck", "keyCheckAt",
+        )
+
+        /** Per-person data: travels with your watching data (and swaps with profiles). */
+        val PERSONAL = setOf("cwDismissed", "newEpisodes")
+    }
+
     private val sp = ctx.getSharedPreferences("couch", Context.MODE_PRIVATE)
     private val _config = MutableStateFlow(load())
     val config: StateFlow<Config> = _config
@@ -109,6 +137,14 @@ class Prefs(ctx: Context) {
         filterChosen = sp.getBoolean("filterChosen", false),
         requirePairing = sp.getBoolean("requirePairing", false),
         autoStart = sp.getBoolean("autoStart", false),
+        previews = sp.getBoolean("previews", true),
+        hideWatched = sp.getBoolean("hideWatched", false),
+        matchFrameRate = sp.getBoolean("matchFrameRate", true),
+        subSize = sp.getInt("subSize", 1).coerceIn(0, 3),
+        subBox = sp.getBoolean("subBox", false),
+        autoSubs = sp.getBoolean("autoSubs", true),
+        homeOrder = s("homeOrder").split(',').filter { it.isNotBlank() },
+        homeHidden = (sp.getStringSet("homeHidden", null) ?: emptySet()).toSet(),
     )
 
     private fun save(c: Config) {
@@ -132,7 +168,72 @@ class Prefs(ctx: Context) {
             .putBoolean("filterChosen", c.filterChosen)
             .putBoolean("requirePairing", c.requirePairing)
             .putBoolean("autoStart", c.autoStart)
+            .putBoolean("previews", c.previews)
+            .putBoolean("hideWatched", c.hideWatched)
+            .putBoolean("matchFrameRate", c.matchFrameRate)
+            .putInt("subSize", c.subSize)
+            .putBoolean("subBox", c.subBox)
+            .putBoolean("autoSubs", c.autoSubs)
+            .putString("homeOrder", c.homeOrder.joinToString(","))
+            .putStringSet("homeHidden", HashSet(c.homeHidden))
             .apply()
+    }
+
+    /** Whether you last had subtitles on. New titles start the same way. */
+    var subsOn: Boolean
+        get() = sp.getBoolean("subsOn", false)
+        set(v) = sp.edit().putBoolean("subsOn", v).apply()
+
+    // ------------------------------------------------------------------ backup
+
+    /** Settings, keys, login and learned skips, for a backup. Leaves out passing state and your watching data. */
+    fun exportSettings(): JSONObject {
+        val o = JSONObject()
+        for ((k, v) in sp.all) {
+            if (k in NOT_BACKED_UP || k in PERSONAL) continue
+            val e = when (v) {
+                is String -> JSONObject().put("s", v)
+                is Boolean -> JSONObject().put("b", v)
+                is Int -> JSONObject().put("i", v)
+                is Long -> JSONObject().put("l", v)
+                is Float -> JSONObject().put("f", v.toDouble())
+                is Set<*> -> JSONObject().put("set", JSONArray(v.map { it.toString() }))
+                else -> null
+            }
+            if (e != null) o.put(k, e)
+        }
+        return o
+    }
+
+    fun importSettings(o: JSONObject) {
+        val ed = sp.edit()
+        for (k in o.keys()) {
+            if (k in NOT_BACKED_UP || k in PERSONAL) continue
+            val e = o.optJSONObject(k) ?: continue
+            when {
+                e.has("s") -> ed.putString(k, e.optString("s"))
+                e.has("b") -> ed.putBoolean(k, e.optBoolean("b"))
+                e.has("i") -> ed.putInt(k, e.optInt("i"))
+                e.has("l") -> ed.putLong(k, e.optLong("l"))
+                e.has("f") -> ed.putFloat(k, e.optDouble("f").toFloat())
+                e.has("set") -> e.optJSONArray("set")?.let { a -> ed.putStringSet(k, (0 until a.length()).map { a.optString(it) }.toSet()) }
+            }
+        }
+        ed.commit()
+        _config.value = load()
+    }
+
+    /** The watching data kept in settings (removed from Continue Watching, new-episode marks). */
+    fun exportPersonal(): JSONObject = JSONObject()
+        .put("cwDismissed", JSONObject(sp.getString("cwDismissed", null) ?: "{}"))
+        .put("newEpisodes", JSONArray(newEpisodes.toList()))
+
+    fun importPersonal(o: JSONObject?, replace: Boolean) {
+        val dismissed = if (replace) JSONObject() else JSONObject(sp.getString("cwDismissed", null) ?: "{}")
+        o?.optJSONObject("cwDismissed")?.let { d -> d.keys().forEach { k -> dismissed.put(k, d.optLong(k)) } }
+        val fresh = (if (replace) emptySet() else newEpisodes) +
+            (o?.optJSONArray("newEpisodes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList())
+        sp.edit().putString("cwDismissed", dismissed.toString()).putStringSet("newEpisodes", HashSet(fresh)).commit()
     }
 
     var lastSync: Long
@@ -184,6 +285,43 @@ class Prefs(ctx: Context) {
             val o = JSONObject()
             v.entries.sortedByDescending { it.value }.take(300).forEach { o.put(it.key, it.value) }
             sp.edit().putString("cwDismissed", o.toString()).apply()
+        }
+
+    /**
+     * Learned per series: where the intro is (you skipped it once) and how much is left when the
+     * credits start (you moved on early once). Milliseconds; -1 = not known yet.
+     */
+    data class Skips(val introStart: Long = -1, val introEnd: Long = -1, val creditsLeft: Long = -1)
+
+    fun skips(seriesId: String): Skips = try {
+        val o = JSONObject(sp.getString("skips", null) ?: "{}").optJSONObject(seriesId)
+        if (o == null) Skips() else Skips(o.optLong("is", -1), o.optLong("ie", -1), o.optLong("cl", -1))
+    } catch (e: Exception) {
+        Skips()
+    }
+
+    fun saveSkips(seriesId: String, s: Skips) {
+        val all = try {
+            JSONObject(sp.getString("skips", null) ?: "{}")
+        } catch (e: Exception) {
+            JSONObject()
+        }
+        all.put(seriesId, JSONObject().put("is", s.introStart).put("ie", s.introEnd).put("cl", s.creditsLeft))
+        sp.edit().putString("skips", all.toString()).apply()
+    }
+
+    /** Movies: how much was left when you last stopped for the credits. */
+    var movieCreditsLeft: Long
+        get() = sp.getLong("movieCreditsLeft", -1L)
+        set(v) {
+            sp.edit().putLong("movieCreditsLeft", v).apply()
+        }
+
+    /** Episodes that arrived after you'd caught up ("New episode" in Continue Watching). */
+    var newEpisodes: Set<String>
+        get() = (sp.getStringSet("newEpisodes", null) ?: emptySet()).toSet()
+        set(v) {
+            sp.edit().putStringSet("newEpisodes", HashSet(v.take(200))).apply()
         }
 
     /** When the API keys were last used to keep them active, and what happened. */

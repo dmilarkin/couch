@@ -53,6 +53,8 @@ data class Filter(
     val decade: Int? = null,
     val genre: String? = null,
     val sort: Sort = Sort.Recent,
+    /** Leave out movies you've finished and series you've watched to the end. */
+    val hideWatched: Boolean = false,
 )
 
 data class BrowseOptions(

@@ -3,6 +3,8 @@ package app.couch.tv.data
 import androidx.sqlite.db.SimpleSQLiteQuery
 import app.couch.tv.CouchApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import kotlin.random.Random
@@ -24,7 +26,8 @@ class Repo(private val app: CouchApp) {
         id = item.id,
         title = item.title,
         subtitle = subtitleOf(item),
-        image = item.poster,
+        // TMDB-hosted provider posters in a small size get a sharper copy; others upgrade on screen.
+        image = app.art.peek(item)?.poster ?: ArtService.sharpen(item.poster),
         badge = if (item.quality == "4K") "4K" else null,
         item = item,
     )
@@ -70,6 +73,9 @@ class Repo(private val app: CouchApp) {
         f.genre?.let {
             where += "genre LIKE ?"
             args += "%,$it,%"
+        }
+        if (f.hideWatched && f.kind != "live") {
+            where += "groupKey NOT IN (SELECT substr(id, 4) FROM progress WHERE finished = 1 AND (id LIKE 'mg:%' OR id LIKE 'sd:%'))"
         }
         val group = if (grouped && f.kind != "live") " GROUP BY groupKey" else ""
         val order = when {
@@ -122,6 +128,7 @@ class Repo(private val app: CouchApp) {
         if (planned.isNotEmpty()) rows += Row("plan", "Plan to Watch", planned.map(::cardOf))
         val favs = favoriteItems()
         if (favs.isNotEmpty()) rows += Row("fav", "My List", favs.map(::cardOf))
+        freshArrivals().takeIf { it.size >= 4 }?.let { rows += Row("fresh", "Fresh arrivals worth watching", it.map(::cardOf)) }
 
         fun add(key: String, title: String, list: List<Item>, min: Int = 1) {
             if (list.size >= min) rows += Row(key, title, list.map(::cardOf))
@@ -151,6 +158,18 @@ class Repo(private val app: CouchApp) {
         genres.forEach { g ->
             add("genre-$g", g, shelf(Filter("movie", genre = g, sort = Sort.Recent)), 8)
         }
+        // Only once there's a library to pick from.
+        if (rows.any { it.key.startsWith("new-") || it.key.startsWith("top-") }) {
+            rows += Row(
+                "surprise",
+                "Can't decide?",
+                listOf(
+                    Card("surprise:movie", "🎲  Surprise me with a movie", "Something well rated you haven't seen", null, wide = true),
+                    Card("surprise:series", "🎲  Surprise me with a series", "A well-rated show you haven't started", null, wide = true),
+                ),
+                wide = true,
+            )
+        }
         rows
     }
 
@@ -158,9 +177,13 @@ class Repo(private val app: CouchApp) {
         val seen = HashSet<String>()
         val out = mutableListOf<Card>()
         val dismissed = app.prefs.continueDismissed
+        val fresh = app.prefs.newEpisodes
+        val now = System.currentTimeMillis()
         for (p in app.db.progress().recent()) {
             if (!seen.add(p.itemId)) continue
             if (p.finished || isWatched(p.positionMs, p.durationMs)) continue
+            // Untouched for two weeks: off the row (the saved position stays, and comes back if you resume).
+            if (now - p.updatedAt > 14L * 24 * 3600_000) continue
             // Removed by hand: stays hidden until you watch it again.
             if (dismissed[p.itemId]?.let { p.updatedAt <= it } == true) continue
             if (!p.upNext && p.positionMs < 30_000) continue
@@ -168,7 +191,12 @@ class Repo(private val app: CouchApp) {
             out += Card(
                 id = p.itemId,
                 title = p.title,
-                subtitle = if (p.upNext) "Up next · ${p.subtitle ?: ""}".trimEnd(' ', '·') else p.subtitle,
+                subtitle = when {
+                    p.upNext && p.episodeId in fresh -> "New episode · ${p.subtitle ?: ""}".trimEnd(' ', '·')
+                    p.upNext -> "Up next · ${p.subtitle ?: ""}".trimEnd(' ', '·')
+                    else -> p.subtitle
+                },
+                badge = if (p.upNext && p.episodeId in fresh) "NEW" else null,
                 image = p.image,
                 wide = true,
                 progress = pct,
@@ -177,6 +205,27 @@ class Repo(private val app: CouchApp) {
             if (out.size >= limit) break
         }
         out
+    }
+
+    /**
+     * Surprise me: a random well-rated movie or series you haven't watched or started, in your
+     * preferred language when there is one.
+     */
+    suspend fun surprise(kind: String): Item? = withContext(Dispatchers.IO) {
+        val k = if (kind == "series") "series" else "movie"
+        val seen = watched.value
+        val started = app.db.progress().recent().map { it.itemId }.toSet()
+        for (min in listOf(7.0, 6.0, 0.0)) {
+            val list = items.query(
+                SimpleSQLiteQuery(
+                    "SELECT * FROM items WHERE kind = ? AND hidden = 0 AND rating >= ? ORDER BY RANDOM() LIMIT 80",
+                    arrayOf<Any>(k, min),
+                ),
+            ).filter { it.groupKey !in seen && it.id !in started && (it.poster != null || it.backdrop != null) }
+            val pick = list.firstOrNull { it.lang == null || it.lang == cfg.prefLang } ?: list.firstOrNull()
+            if (pick != null) return@withContext pick
+        }
+        null
     }
 
     /** Takes a title off Continue Watching. Watching it again brings it back. */
@@ -460,8 +509,14 @@ class Repo(private val app: CouchApp) {
             val ids = listOf(req.itemId) + (watched?.let { w -> items.versions("movie", w.groupKey).map { it.id } } ?: emptyList())
             ids.forEach { app.db.watchlist().remove(it) }
         }
+        if (finished) refreshWatched()
         if (finished && req.kind == "episode") {
-            val next = req.queue.firstOrNull() ?: return@withContext
+            val next = req.queue.firstOrNull()
+            if (next == null) {
+                // The last episode: the series counts as watched (tick on its poster, Hide watched).
+                items.get(req.itemId)?.let { s -> markSeriesDone(s, now + 1) }
+                return@withContext
+            }
             val nextKey = next.progressKey ?: return@withContext
             val existing = app.db.progress().get(nextKey)
             if (existing == null || existing.finished) {
@@ -479,6 +534,120 @@ class Repo(private val app: CouchApp) {
     }
 
     suspend fun clearProgress(id: String) = withContext(Dispatchers.IO) { app.db.progress().delete(id) }
+
+    /** Movies added to your library in the last week that are rated 6.8 or better, best first. */
+    suspend fun freshArrivals(): List<Item> = withContext(Dispatchers.IO) {
+        val since = System.currentTimeMillis() / 1000 - 7L * 86400
+        val sql = "SELECT * FROM items WHERE kind = 'movie' AND hidden = 0 AND added > ? AND rating >= 6.8 ORDER BY rating DESC, added DESC LIMIT 150"
+        items.query(SimpleSQLiteQuery(sql, arrayOf<Any>(since)))
+            .distinctBy { it.groupKey }
+            .filter { !isWatched(it) }
+            .take(30)
+    }
+
+    // ------------------------------------------------------------------ watched
+
+    private val _watched = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Group keys of finished movies and series watched to the end (ticks on posters). */
+    val watched: StateFlow<Set<String>> = _watched
+
+    suspend fun refreshWatched() = withContext(Dispatchers.IO) {
+        _watched.value = app.db.progress().watchedKeys().map { it.substring(3) }.toHashSet()
+    }
+
+    fun isWatched(item: Item): Boolean = item.groupKey in _watched.value
+
+    /** Marks a movie, or a whole series with every episode, as watched or not. */
+    suspend fun setWatched(itemId: String, watched: Boolean) = withContext(Dispatchers.IO) {
+        val item = items.get(itemId) ?: return@withContext
+        val now = System.currentTimeMillis()
+        when (item.kind) {
+            "movie" -> {
+                val key = "mg:${item.groupKey}"
+                if (watched) {
+                    val old = app.db.progress().get(key)
+                    val dur = old?.durationMs?.takeIf { it > 0 } ?: 1L
+                    app.db.progress().upsert(
+                        Progress(
+                            id = key, kind = "movie", itemId = item.id, episodeId = null, title = item.title,
+                            subtitle = item.year.takeIf { it > 0 }?.toString(), image = item.backdrop ?: item.poster,
+                            positionMs = dur, durationMs = dur, updatedAt = now, season = 0, episode = 0,
+                            finished = true, upNext = false,
+                        ),
+                    )
+                    (listOf(item.id) + items.versions("movie", item.groupKey).map { it.id }).forEach { app.db.watchlist().remove(it) }
+                } else {
+                    app.db.progress().delete(key)
+                }
+            }
+            "series" -> {
+                if (watched) {
+                    val info = seriesInfo(item.streamId)
+                    val flat = flatEpisodes(info)
+                    flat.forEachIndexed { i, ep ->
+                        app.db.progress().upsert(episodeProgress(item, info, ep, finished = true, updatedAt = now - (flat.size - i)))
+                    }
+                    app.db.progress().clearUpNext(item.id)
+                    markSeriesDone(item, now + 1)
+                } else {
+                    app.db.progress().deleteFor(item.id)
+                    app.db.progress().delete("sd:${item.groupKey}")
+                }
+            }
+        }
+        refreshWatched()
+    }
+
+    /** Marks some episodes watched or not. Watched ones line up the next unwatched episode in Continue Watching. */
+    suspend fun setEpisodesWatched(seriesId: String, episodeIds: Collection<String>, watched: Boolean) = withContext(Dispatchers.IO) {
+        val series = items.get(seriesId) ?: return@withContext
+        val info = seriesInfo(series.streamId)
+        val flat = flatEpisodes(info)
+        val chosen = episodeIds.toHashSet()
+        val now = System.currentTimeMillis()
+        if (watched) {
+            flat.forEachIndexed { i, ep ->
+                if (ep.id in chosen) app.db.progress().upsert(episodeProgress(series, info, ep, finished = true, updatedAt = now - (flat.size - i)))
+            }
+            app.db.progress().clearUpNext(series.id)
+            val done = app.db.progress().allFor(series.id).filter { it.finished }.mapNotNull { it.episodeId }.toHashSet()
+            val last = flat.indexOfLast { it.id in chosen }
+            val next = flat.drop(last + 1).firstOrNull { it.id !in done }
+            when {
+                next != null -> app.db.progress().upsert(episodeProgress(series, info, next, finished = false, updatedAt = now + 1, upNext = true))
+                flat.isNotEmpty() && flat.all { it.id in done } -> markSeriesDone(series, now + 2)
+            }
+        } else {
+            chosen.forEach { app.db.progress().delete("ep:$it") }
+            app.db.progress().delete("sd:${series.groupKey}")
+        }
+        refreshWatched()
+    }
+
+    private suspend fun markSeriesDone(series: Item, at: Long) {
+        app.db.progress().upsert(
+            Progress(
+                id = "sd:${series.groupKey}", kind = "series", itemId = series.id, episodeId = null, title = series.title,
+                subtitle = null, image = series.backdrop ?: series.poster, positionMs = 1, durationMs = 1, updatedAt = at,
+                season = 0, episode = 0, finished = true, upNext = false,
+            ),
+        )
+        refreshWatched()
+    }
+
+    fun flatEpisodes(info: SeriesInfo): List<EpisodeInfo> =
+        info.seasons.filter { it.number > 0 }.flatMap { it.episodes }.ifEmpty { info.seasons.flatMap { it.episodes } }
+
+    fun episodeProgress(series: Item, info: SeriesInfo, ep: EpisodeInfo, finished: Boolean, updatedAt: Long, upNext: Boolean = false): Progress {
+        val dur = ep.durationSecs * 1000L
+        return Progress(
+            id = "ep:${ep.id}", kind = "episode", itemId = series.id, episodeId = ep.id, title = series.title,
+            subtitle = "${epLabel(ep)} · ${ep.title}", image = ep.image ?: info.backdrop ?: series.backdrop ?: series.poster,
+            positionMs = if (finished) dur.coerceAtLeast(1) else 0, durationMs = if (finished) dur.coerceAtLeast(1) else 0,
+            updatedAt = updatedAt, season = ep.season, episode = ep.number, finished = finished, upNext = upNext,
+        )
+    }
 
     // ------------------------------------------------------------------ live
 
@@ -508,6 +677,68 @@ class Repo(private val app: CouchApp) {
         val upcoming = list.filter { it.end == 0L || it.end > now }
         synchronized(epgCache) { epgCache[item.streamId] = System.currentTimeMillis() to upcoming }
         upcoming
+    }
+
+    // ------------------------------------------------------------------ guide and catch-up
+
+    private var catchup: Pair<Long, Map<String, Int>>? = null
+
+    /** Days of recordings the provider keeps for a channel (0 = no catch-up). */
+    suspend fun catchupDays(itemId: String): Int = withContext(Dispatchers.IO) {
+        val c = app.db.cache().get("catchup") ?: return@withContext 0
+        val map = catchup?.takeIf { it.first == c.savedAt }?.second ?: try {
+            val o = org.json.JSONObject(c.json)
+            o.keys().asSequence().associateWith { o.optInt(it) }.also { catchup = c.savedAt to it }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        map[itemId] ?: 0
+    }
+
+    private val guideCache = HashMap<Long, Pair<Long, List<EpgEntry>>>()
+
+    /**
+     * Programmes for the TV guide: the whole day for channels with catch-up (past ones can be
+     * played), otherwise what's on now and next. Cached for 10 minutes.
+     */
+    suspend fun guide(item: Item): List<EpgEntry> = withContext(Dispatchers.IO) {
+        synchronized(guideCache) { guideCache[item.streamId] }?.let { (at, list) ->
+            if (System.currentTimeMillis() - at < 10 * 60_000) return@withContext list
+        }
+        val x = xtream() ?: return@withContext emptyList()
+        val list = try {
+            if (catchupDays(item.id) > 0) x.fullEpg(item.streamId).ifEmpty { x.shortEpg(item.streamId) } else x.shortEpg(item.streamId)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        synchronized(guideCache) {
+            if (guideCache.size > 400) guideCache.clear()
+            guideCache[item.streamId] = System.currentTimeMillis() to list
+        }
+        list
+    }
+
+    /** Plays a past programme from the provider's recordings. */
+    suspend fun catchupPlay(item: Item, e: EpgEntry): PlayRequest? = withContext(Dispatchers.IO) {
+        val x = xtream() ?: return@withContext null
+        val start = e.startLocal ?: java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(e.start * 1000))
+        val minutes = (((e.end - e.start) / 60).toInt()).coerceAtLeast(1) + 2
+        val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(e.start * 1000))
+        PlayRequest(
+            kind = "catchup",
+            itemId = item.id,
+            progressKey = null,
+            url = x.catchupUrl(item.streamId, start, minutes),
+            title = e.title.ifBlank { item.title },
+            subtitle = "${item.title} · $clock",
+            image = item.poster,
+        )
+    }
+
+    /** The channel with this number, ready to play (zapping follows its category). */
+    suspend fun liveByNumber(num: Int): PlayRequest? = withContext(Dispatchers.IO) {
+        val ch = items.liveByNumber(num) ?: return@withContext null
+        livePlay(ch.id)
     }
 
     // ------------------------------------------------------------------ my list
@@ -585,9 +816,10 @@ class Repo(private val app: CouchApp) {
             durationMs > 0 && (positionMs >= durationMs * 0.90 || (durationMs >= 20 * 60_000L && durationMs - positionMs <= 3 * 60_000L))
 
         /** Home order: your lists first (Continue Watching, Plan to Watch, My List), then Discover, then the rest. */
-        fun mergeHome(local: List<Row>, discover: List<Row>): List<Row> {
-            val mine = local.filter { it.key == "cw" || it.key == "plan" || it.key == "fav" }
-            return mine + discover + (local - mine.toSet())
+        fun mergeHome(local: List<Row>, discover: List<Row>, cfg: Config): List<Row> {
+            val mine = local.filter { it.key == "cw" || it.key == "plan" || it.key == "fav" || it.key == "fresh" }
+            val surprise = local.filter { it.key == "surprise" }
+            return HomeLayout.apply(mine + discover + surprise + (local - mine.toSet() - surprise.toSet()), cfg)
         }
     }
 }
