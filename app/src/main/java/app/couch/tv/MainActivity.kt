@@ -23,12 +23,21 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.inForeground = true
+        CrashLog.note("Couch on screen")
         // Use the API keys now and then so none of them lapse from disuse.
         KeepAlive.run(app)
+        app.updater.checkIfDue()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.updater.onResume()
     }
 
     override fun onStop() {
         super.onStop()
         app.inForeground = false
+        CrashLog.note("Couch in the background")
+        CrashLog.flush()
     }
 }

@@ -120,7 +120,7 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     RatingsLine(item.rating, info?.rating ?: 0.0, meta)
                     Spacer(Modifier.height(12.dp))
                     val plot = meta?.overview ?: info?.plot ?: item.plot
-                    if (plot != null) Text(plot, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
+                    if (plot != null) PlotText(plot, item.title, maxLines = 4)
                     val credits = listOfNotNull(
                         info?.director?.let { "Director: $it" },
                         (info?.cast ?: meta?.cast)?.let { "Cast: $it" },

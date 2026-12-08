@@ -62,7 +62,6 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/plan" -> json(JSONObject().put("planned", runBlocking { app.repo.togglePlanned(body.optString("id")) }))
             "/api/discover" -> json(discover(q("id")))
             "/api/continue/remove" -> json(continueRemove(body))
-            "/api/collection" -> json(collection(q("id") ?: "", q("kind") ?: "movie", q("sort") ?: "popular", q("offset")?.toIntOrNull() ?: 0))
             "/api/sync" -> {
                 app.sync.start()
                 json(JSONObject().put("ok", true))
@@ -70,11 +69,25 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/filter" -> if (s.method == Method.POST) setFilter(body) else json(filter())
             "/api/diagnostics" -> {
                 if (s.method == Method.POST) CrashLog.clear()
+                // Opening the report on the phone counts as having seen it.
+                if (q("seen") != null) CrashLog.markSeen()
                 json(
                     JSONObject()
                         .put("crash", CrashLog.crash() ?: JSONObject.NULL)
-                        .put("error", CrashLog.lastError() ?: JSONObject.NULL),
+                        .put("error", CrashLog.lastError() ?: JSONObject.NULL)
+                        .put("report", CrashLog.fullReport(app)),
                 )
+            }
+            // The whole report as a plain text page, easy to share from the phone's browser.
+            "/api/report.txt" -> {
+                CrashLog.markSeen()
+                val r = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", CrashLog.fullReport(app))
+                r.addHeader("Cache-Control", "no-store")
+                r
+            }
+            "/api/update" -> {
+                if (body.optString("action") == "install") app.updater.install() else app.updater.check()
+                json(JSONObject().put("ok", true).put("update", updateJson()))
             }
             else -> json(JSONObject().put("error", "Not found"), Response.Status.NOT_FOUND)
         }
@@ -140,6 +153,16 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
 
     // ------------------------------------------------------------------ endpoints
 
+    private fun updateJson(): JSONObject {
+        val u = app.updater.state.value
+        return JSONObject()
+            .put("phase", u.phase.name)
+            .put("current", app.updater.current)
+            .put("latest", u.latest)
+            .put("percent", u.percent)
+            .put("summary", app.updater.summary(u))
+    }
+
     private fun state(): JSONObject {
         val cfg = app.prefs.config.value
         val sync = app.sync.state.value
@@ -190,6 +213,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("keyCheck", app.prefs.keyCheck)
                     .put("keyCheckAt", app.prefs.keyCheckAt),
             )
+            .put("crashUnseen", CrashLog.hasUnseen())
+            .put("update", updateJson())
             .put(
                 "nowPlaying",
                 if (np == null) {
@@ -398,7 +423,6 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         if (id == null) {
             JSONObject()
                 .put("enabled", app.discover.enabled)
-                .put("genres", arr(app.discover.genres.map { JSONObject().put("id", it.id).put("title", it.title) }))
                 .put("shelves", arr(app.discover.activeShelves().map { JSONObject().put("id", it.id).put("title", it.title) }))
         } else {
             val shelf = app.discover.shelf(id)
@@ -423,20 +447,6 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         app.repo.dismissContinue(id)
         app.bus.refreshHome()
         JSONObject().put("ok", true)
-    }
-
-    /** A genre page, 60 titles at a time. */
-    private fun collection(id: String, kind: String, sort: String, offset: Int): JSONObject = runBlocking {
-        val src = app.discover.source(id) ?: return@runBlocking err("Not found")
-        val ids = app.discover.collection(src, kind, sort)
-        val page = app.repo.itemsInOrder(ids.drop(offset).take(60))
-        JSONObject()
-            .put("title", src.title)
-            .put("tmdb", app.discover.enabled)
-            .put("syncing", app.sync.state.value.running)
-            .put("total", ids.size)
-            .put("items", arr(page.map(::itemJson)))
-            .put("more", offset + 60 < ids.size)
     }
 
     private fun filter(): JSONObject = runBlocking {

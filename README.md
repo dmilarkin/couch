@@ -11,10 +11,12 @@ An IPTV app for Google TV (built for a TCL set, works on any Android TV / Google
 - Merges duplicate copies of movies and series (4K, FHD, HD, other languages, and service tags like `NF`, `SC`, `AMZN` or `DSNP`) into one title with a version picker. Tags your provider puts in front of many titles are spotted automatically.
 - **Plan to Watch:** a list for later, separate from My List. Movies leave it once you've watched them.
 - **Discover** (needs a free TMDB key): about 80 live rows matched against your library, so everything in them is playable. Trending today and this week, popular right now, new releases, new episodes this week, best of the past year, hidden gems, top rated of all time, studios (A24, Neon, Ghibli, Pixar, Marvel, DreamWorks, Blumhouse, Focus, Searchlight), best of every genre, themes (heists, time travel, true stories, superheroes and more), decades, world cinema (British, French, Korean, Japanese, Spanish, Italian, Indian), and series rows like miniseries, K-dramas and anime. Christmas movies show up in November and December. With an OMDb key there's also a Rotten Tomatoes 90%+ row. The lists refresh on their own.
-- **Genre pages** (top of Discover, on the TV and the phone): pick Horror, Comedy, Sci-Fi and so on for everything in your library in that genre, Movies or Series, Popular or Top rated. Works best with a TMDB key; without one it uses the genres your provider puts in category names.
+- **Critics and awards rows**: Rotten Tomatoes 90%+, critics' picks of the past year, Metacritic 81+, the IMDb 8+ club, Oscar winners, Emmy-winning series, "audiences loved it, critics didn't", and critics' favorites by genre (these need an OMDb key and fill in over a day or two as scores are looked up). Oscar Best Picture and Palme d'Or winners work without any key.
 - **Phone shortcut on the TV**: a QR code sits in the top right of the main screens. Scan it with any phone camera to open the remote.
 - **Library update progress**: the top bar shows the percentage while the library updates, and Settings and the phone show the details ("Saving movies · 12,000 of 31,245").
-- **Keys stay active**: Couch uses each API key when it opens (at most twice a day), so keys that lapse when unused, like OpenSubtitles, don't expire. The phone's Settings shows whether each key works.
+- **Updates from the TV**: Settings > Couch > Check for updates looks at your GitHub release and installs the new couch.apk (the TV asks you to confirm). The first time, Android asks you to allow Couch to install apps. The phone's Settings has the same button, and a dot appears on the TV's Settings tab when an update is ready.
+- **Problem reports**: if Couch crashes, freezes, or Android closes it (for example out of memory during live TV), the next start says so and the phone's Settings > Problem report has the details, including what Couch was doing just before. Open it as text and share it from Safari. It never includes your login or stream addresses.
+- - **Keys stay active**: Couch uses each API key when it opens (at most twice a day), so keys that lapse when unused, like OpenSubtitles, don't expire. The phone's Settings shows whether each key works.
 - Remembers where you stopped in every movie and episode. Continue Watching, My List, and the next episode playing automatically. Titles count as watched at 90% (or with 3 minutes left), so end credits don't leave them stuck in Continue Watching. Remove anything from Continue Watching with a long press of OK on the TV, or the Remove link on the phone; it comes back if you watch it again.
 - Series: season tabs and an episode strip.
 - Player: playback speed (0.5x to 2x), quality (stream variants or the provider's versions), audio tracks, built-in subtitles, online subtitles from OpenSubtitles, zoom modes. Live TV has channel up/down and a now/next guide.
@@ -77,7 +79,9 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 **On the TV remote**
 
-- Home: move across posters and the backdrop changes. OK opens a title. On Continue Watching, OK resumes right away and a long press opens a menu (details, or remove it).
+- Home: move across posters and the backdrop changes. OK opens a title. On Continue Watching, OK resumes right away and holding OK opens a menu (details, or remove it).
+- Player: Back once shows a prompt, Back again goes Home. On a series or movie you opened from its page, the prompt also has a button back to the episodes or details.
+- Long descriptions: move up to the plot on a movie or series page and press OK to read all of it.
 - Movies and Series tabs: filter by category, language, decade and genre, and sort by date, rating or title.
 - Live TV: categories on the left, channels in the middle, the guide on the right. Hold OK on a channel to add it to Favorites.
 - Player, with the controls hidden: left/right skips 10 seconds (hold to go faster), OK pauses, up/down shows the controls. On live TV, up/down changes the channel.

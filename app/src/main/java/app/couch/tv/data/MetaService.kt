@@ -167,6 +167,71 @@ class MetaService(private val app: CouchApp) {
      * Rotten Tomatoes score ("94%") for a title, looked up through OMDb by name and year.
      * Cached for a month; null when unknown or without an OMDb key.
      */
+    /** Everything OMDb knows about how a title was received. */
+    data class Scores(
+        val rt: Int? = null,
+        val meta: Int? = null,
+        val imdb: Double? = null,
+        val votes: Int = 0,
+        /** e.g. "Won 7 Oscars. 77 wins & 113 nominations total" */
+        val awards: String? = null,
+    )
+
+    /** Critics' scores and awards from OMDb, cached for a month. Null without an OMDb key or when not found. */
+    suspend fun scores(title: String, year: Int, series: Boolean): Scores? = withContext(Dispatchers.IO) {
+        val key = app.prefs.config.value.omdbKey.trim()
+        if (key.isEmpty()) return@withContext null
+        val cacheId = "omdb:${if (series) "s" else "m"}:${TitleParser.normalize(title)}|$year"
+        app.db.cache().get(cacheId)?.let { c ->
+            if (System.currentTimeMillis() - c.savedAt < 30L * 24 * 3600_000) return@withContext parseScores(c.json)
+        }
+        if (!app.prefs.takeOmdbBudget()) return@withContext null
+        val o = try {
+            val b = "https://www.omdbapi.com/".toHttpUrl().newBuilder()
+                .addQueryParameter("t", title)
+                .addQueryParameter("type", if (series) "series" else "movie")
+                .addQueryParameter("apikey", key)
+            if (year > 0) b.addQueryParameter("y", year.toString())
+            app.http.newCall(Request.Builder().url(b.build()).build()).execute().use { r ->
+                if (r.isSuccessful) JSONObject(r.body?.string() ?: "{}") else null
+            }
+        } catch (e: Exception) {
+            return@withContext null
+        } ?: return@withContext null
+        val out = JSONObject()
+        if (o.optString("Response") == "True") {
+            o.optJSONArray("Ratings")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    if (r.optString("Source") == "Rotten Tomatoes") r.str("Value")?.removeSuffix("%")?.toIntOrNull()?.let { out.put("rt", it) }
+                }
+            }
+            o.str("Metascore")?.toIntOrNull()?.let { out.put("meta", it) }
+            o.str("imdbRating")?.toDoubleOrNull()?.let { out.put("imdb", it) }
+            o.str("imdbVotes")?.replace(",", "")?.toIntOrNull()?.let { out.put("votes", it) }
+            o.str("Awards")?.takeIf { it != "N/A" }?.let { out.put("awards", it) }
+        }
+        app.db.cache().put(CacheEntry(cacheId, out.toString(), System.currentTimeMillis()))
+        parseScores(out.toString())
+    }
+
+    private fun parseScores(json: String): Scores? = try {
+        val o = JSONObject(json)
+        if (o.length() == 0) {
+            null
+        } else {
+            Scores(
+                rt = if (o.has("rt")) o.optInt("rt") else null,
+                meta = if (o.has("meta")) o.optInt("meta") else null,
+                imdb = if (o.has("imdb")) o.optDouble("imdb") else null,
+                votes = o.optInt("votes"),
+                awards = o.optString("awards").takeIf { it.isNotBlank() },
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     suspend fun rottenTomatoes(title: String, year: Int, series: Boolean): String? = withContext(Dispatchers.IO) {
         val key = app.prefs.config.value.omdbKey.trim()
         if (key.isEmpty()) return@withContext null

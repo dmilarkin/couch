@@ -30,7 +30,6 @@ sealed interface Screen {
     data class Player(val req: PlayRequest) : Screen
     data object LibraryFilter : Screen
     /** A streaming service or genre page, by Discover source id. */
-    data class Collection(val id: String) : Screen
 }
 
 /** A tiny back stack plus the bits of UI state worth keeping when you come back to a screen. */
@@ -48,6 +47,11 @@ class Nav {
         if (stack.size <= 1) return false
         stack.removeAt(stack.lastIndex)
         return true
+    }
+
+    /** Back to the main screen (Home and the other tabs), closing everything on top. */
+    fun popToMain() {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
     fun open(itemId: String) {
@@ -86,9 +90,6 @@ class Nav {
     val seasonMemory = HashMap<String, Int>()
     var homeDiscover: List<Row>? = null
     var discoverRows: List<Row>? = null
-    val collectionKind = HashMap<String, String>()
-    val collectionSort = HashMap<String, String>()
-    val collectionItems = HashMap<String, List<Item>>()
 
     fun list(key: String): LazyListState = listStates.getOrPut(key) { LazyListState() }
     fun grid(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }

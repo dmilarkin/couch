@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -89,6 +90,10 @@ import app.couch.tv.remote.SubTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import app.couch.tv.CrashLog
 
 private enum class Panel { Speed, Quality, Audio, Subs, SubsOnline, Source }
 
@@ -109,7 +114,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var req by remember { mutableStateOf(initial) }
-    val player = remember { buildPlayer(ctx, app) }
+    val player = remember { buildPlayer(ctx, app, live = initial.kind == "live") }
 
     var isPlaying by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
@@ -139,6 +144,22 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     val mainFocus = remember { FocusRequester() }
     val upNextFocus = remember { FocusRequester() }
     val errorFocus = remember { FocusRequester() }
+    val exitFocus = remember { FocusRequester() }
+
+    // Leaving takes two presses of Back: the first shows a prompt, the second goes Home.
+    // 0 = no prompt, 1 = prompt showing, 2 = leaving.
+    var exitStage by remember { mutableIntStateOf(0) }
+    val exitSeg1 = remember { Animatable(0f) }
+    val exitSeg2 = remember { Animatable(0f) }
+    val exitTimer = remember { Animatable(1f) }
+    val exitFade = remember { Animatable(0f) }
+    // Where the second option of the prompt goes: the episode list or the movie page you came from.
+    val previous = nav.stack.getOrNull(nav.stack.lastIndex - 1)
+    val previousLabel = when (previous) {
+        is Screen.Show -> "Episodes"
+        is Screen.Movie -> "Movie details"
+        else -> null
+    }
 
     // ---------------------------------------------------------------- actions
 
@@ -148,6 +169,8 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
     }
 
     fun load(url: String, startMs: Long, subs: List<MediaItem.SubtitleConfiguration>) {
+        val fmt = url.substringBefore('?').substringAfterLast('.', "").take(5)
+        CrashLog.note("Play ${req.kind}: ${req.title}${req.subtitle?.let { " · $it" } ?: ""}${if (fmt.isNotBlank()) " ($fmt)" else ""}")
         error = null
         ended = false
         buffering = true
@@ -196,6 +219,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         val nextId = r.channels[(idx + dir + r.channels.size) % r.channels.size]
         scope.launchSafe {
             app.repo.livePlay(nextId, r.channels)?.let {
+                CrashLog.note("Channel change")
                 req = it
                 nav.focusMemory["live"] = it.itemId
                 showControls()
@@ -208,6 +232,7 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         if (req.kind != "live" || liveFailures >= 8) return false
         liveFailures++
         reconnectTick++
+        CrashLog.note("Live stream dropped, reconnecting (attempt $liveFailures)")
         toast = "Reconnecting…"
         return true
     }
@@ -301,6 +326,13 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 return true
             }
         }
+        if (exitStage == 1 && e.key != Key.Back && e.key != Key.Escape) {
+            // The "press Back again" prompt is up. OK picks its button; anything else closes the prompt.
+            val select = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+            if (select && previousLabel != null) return false
+            exitStage = 0
+            if (select) return true
+        }
         if (error != null || upNext != null || controls) return false
         // Controls hidden: arrows seek or change channel, OK shows the controls.
         return when (e.key) {
@@ -342,6 +374,14 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                CrashLog.note(
+                    "Player " + when (state) {
+                        Player.STATE_BUFFERING -> "buffering"
+                        Player.STATE_READY -> "playing"
+                        Player.STATE_ENDED -> "reached the end"
+                        else -> "idle"
+                    },
+                )
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
                     error = null
@@ -353,6 +393,19 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
 
             override fun onTracksChanged(t: Tracks) {
                 tracks = t
+                // What the decoders are handling: useful when the TV's own decoder crashes.
+                val v = t.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
+                    (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
+                }
+                val a = t.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g ->
+                    (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) }
+                }
+                if (v != null || a != null) {
+                    CrashLog.note(
+                        "Tracks: video ${v?.sampleMimeType ?: "-"} ${v?.width ?: 0}x${v?.height ?: 0} ${(v?.bitrate ?: 0).coerceAtLeast(0) / 1000} kbps, " +
+                            "audio ${a?.sampleMimeType ?: "-"} ${a?.channelCount ?: 0}ch",
+                    )
+                }
                 val audio = t.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                 if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
                     toast = "This TV can't play this audio format. Try another version, or see the README about the FFmpeg decoder."
@@ -364,6 +417,8 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
             }
 
             override fun onPlayerError(e: PlaybackException) {
+                CrashLog.note("Player error ${e.errorCodeName}: ${e.message}${e.cause?.let { c -> " (${c.javaClass.simpleName}: ${c.message})" } ?: ""}")
+                CrashLog.flush()
                 if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     player.seekToDefaultPosition()
                     player.prepare()
@@ -383,7 +438,9 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 app.scope.launch { app.repo.saveProgress(r, pos, if (dur > 0) dur else 0L) }
             }
             player.removeListener(listener)
+            CrashLog.note("Player closed")
             player.release()
+            CrashLog.flush()
             app.nowPlaying.value = null
         }
     }
@@ -411,7 +468,12 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
 
     LaunchedEffect(player) {
         var lastSave = System.currentTimeMillis()
+        var ticks = 0
         while (true) {
+            // Keep the trail on disk while playing, with a memory reading every 30 seconds.
+            ticks++
+            if (ticks % 60 == 0) CrashLog.note(CrashLog.memoryLine(ctx))
+            if (ticks % 20 == 0) CrashLog.flush()
             position = player.currentPosition
             if (player.duration > 0) duration = player.duration
             val r = req
@@ -468,8 +530,10 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         playNext()
     }
 
-    LaunchedEffect(controls, error, upNext != null) {
+    LaunchedEffect(controls, error, upNext != null, exitStage) {
         when {
+            exitStage == 1 && previousLabel != null -> exitFocus.tryFocus(60)
+            exitStage > 0 -> rootFocus.tryFocus(30)
             error != null -> errorFocus.tryFocus(80)
             upNext != null -> upNextFocus.tryFocus(80)
             controls -> mainFocus.tryFocus(60)
@@ -571,11 +635,39 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
         }
     }
 
+    // Staged exit: first Back shows the prompt (first bar fills, a timer runs down), the second
+    // Back fills the second bar, fades to black and goes Home.
+    LaunchedEffect(exitStage) {
+        when (exitStage) {
+            1 -> {
+                exitSeg2.snapTo(0f)
+                exitFade.snapTo(0f)
+                exitSeg1.snapTo(0f)
+                exitTimer.snapTo(1f)
+                launch { exitSeg1.animateTo(1f, tween(260)) }
+                exitTimer.animateTo(0f, tween(3200, easing = LinearEasing))
+                exitStage = 0
+            }
+            2 -> {
+                launch { exitSeg2.animateTo(1f, tween(200)) }
+                exitFade.animateTo(1f, tween(260))
+                CrashLog.note("Left the player")
+                nav.popToMain()
+            }
+        }
+    }
+
     BackHandler {
         when {
             upNext != null -> upNext = null
-            controls && error == null -> controls = false
-            else -> nav.pop()
+            // Nothing is playing, so there's nothing to confirm.
+            error != null -> nav.popToMain()
+            exitStage == 1 -> exitStage = 2
+            exitStage == 2 -> Unit
+            else -> {
+                controls = false
+                exitStage = 1
+            }
         }
     }
 
@@ -732,10 +824,43 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                         }
                         val alt = r.sources.firstOrNull { it.id != currentSourceId }
                         if (alt != null) ActionButton("Try ${alt.label}") { switchSource(alt.id) }
-                        ActionButton("Back") { nav.pop() }
+                        ActionButton(previousLabel ?: "Back") { nav.pop() }
                     }
                 }
             }
+        }
+
+        if (exitStage > 0) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 56.dp)
+                    .width(440.dp)
+                    .background(PanelBg.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Two steps: the first lights up now, the second on the next Back.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(exitSeg1.value, exitSeg2.value).forEach { f ->
+                        Box(Modifier.width(70.dp).height(6.dp).background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(3.dp))) {
+                            Box(Modifier.fillMaxWidth(f.coerceIn(0.001f, 1f)).fillMaxHeight().background(Accent, RoundedCornerShape(3.dp)))
+                        }
+                    }
+                }
+                Text("Press Back again for Home", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                if (previousLabel != null) {
+                    ActionButton(previousLabel, Modifier.padding(top = 12.dp).focusRequester(exitFocus), small = true) {
+                        exitStage = 0
+                        nav.pop()
+                    }
+                }
+                // Runs down while the prompt waits for the second press.
+                Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.1f))) {
+                    Box(Modifier.fillMaxWidth(exitTimer.value.coerceIn(0.001f, 1f)).fillMaxHeight().background(Color.White.copy(alpha = 0.45f)))
+                }
+            }
+            if (exitFade.value > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = exitFade.value)))
         }
 
         val t = toast
@@ -930,7 +1055,7 @@ private fun SeekBar(
 // ---------------------------------------------------------------- player setup & labels
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun buildPlayer(ctx: Context, app: CouchApp): ExoPlayer {
+private fun buildPlayer(ctx: Context, app: CouchApp, live: Boolean): ExoPlayer {
     val http = OkHttpDataSource.Factory(app.http).setUserAgent(app.prefs.config.value.userAgent)
     val data = DefaultDataSource.Factory(ctx, http)
     val extractors = DefaultExtractorsFactory()
@@ -941,11 +1066,20 @@ private fun buildPlayer(ctx: Context, app: CouchApp): ExoPlayer {
         .setEnableDecoderFallback(true)
     // Keep the buffer modest. A 60-second buffer of a high-bitrate live channel can take well over
     // 100 MB of memory, which is enough to crash the app on many TVs.
-    val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
-        .setTargetBufferBytes(48 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(false)
-        .build()
+    // Live TV needs even less: it can't skip ahead, and a small buffer keeps channel changes light.
+    val loadControl = if (live) {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(8_000, 20_000, 1_500, 2_500)
+            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+    } else {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
+            .setTargetBufferBytes(48 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+    }
     return ExoPlayer.Builder(ctx, renderers)
         .setMediaSourceFactory(DefaultMediaSourceFactory(data, extractors))
         .setLoadControl(loadControl)

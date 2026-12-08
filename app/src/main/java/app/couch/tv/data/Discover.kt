@@ -2,6 +2,9 @@ package app.couch.tv.data
 
 import app.couch.tv.CouchApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,23 +27,20 @@ data class Shelf(
     /** A studio row ("A24"): TMDB's company id is looked up by this name. */
     val studio: String? = null,
     val studioHint: Int = 0,
-    /** Keep only titles with at least this Rotten Tomatoes score (needs an OMDb key). */
-    val rtMin: Int = 0,
+    /**
+     * Critics and awards rows (need an OMDb key): keep only titles that pass this test.
+     * "rt" Rotten Tomatoes %, "meta" Metacritic, "imdb" IMDb x10, "oscar" won an Oscar,
+     * "emmy" won a Primetime Emmy, "cult" audiences loved it but critics didn't.
+     */
+    val score: String? = null,
+    val scoreMin: Int = 0,
+    /** A fixed list (award winners) instead of a TMDB list; works without any key. */
+    val curated: List<Pair<String, Int>>? = null,
     /** A theme row ("Heist Movies"): TMDB's keyword id is looked up by this name. */
     val keyword: String? = null,
     val keywordHint: Int = 0,
     /** Seasonal rows only show in these months (Calendar.JANUARY = 0). */
     val months: Set<Int>? = null,
-)
-
-/** A genre page (Horror, Comedy...). */
-data class BrowseSource(
-    val id: String,
-    val title: String,
-    val movieGenre: Int = 0,
-    val tvGenre: Int = 0,
-    /** Matching genre in Couch's own tags (from category names and provider data). */
-    val localGenre: String? = null,
 )
 
 /**
@@ -51,7 +51,7 @@ data class BrowseSource(
 class Discover(private val app: CouchApp) {
 
     val enabled: Boolean get() = app.prefs.config.value.tmdbKey.isNotBlank()
-    val hasRottenTomatoes: Boolean get() = app.prefs.config.value.omdbKey.isNotBlank()
+    val hasOmdb: Boolean get() = app.prefs.config.value.omdbKey.isNotBlank()
 
     private fun best(minVotes: Int, vararg extra: Pair<String, String>): Map<String, String> =
         mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to minVotes.toString()) + extra
@@ -77,7 +77,25 @@ class Discover(private val app: CouchApp) {
         Shelf("new-tv", "New Series This Year", "tv", "discover/tv", popular(40, "first_air_date.gte" to "{-365d}"), ttlHours = 24),
         Shelf("on-air", "New Episodes This Week", "tv", "tv/on_the_air", pages = 4, ttlHours = 24),
         Shelf("best-year", "Best of the Past Year", "movie", "discover/movie", best(300, "primary_release_date.gte" to "{-365d}"), ttlHours = 48),
-        Shelf("critics", "Critics' Favorites: Rotten Tomatoes 90%+", "movie", "movie/top_rated", pages = 8, ttlHours = 24 * 7, rtMin = 90),
+        // Critics and awards (scores need an OMDb key; the two award lists work without any key)
+        Shelf("critics", "Critics' Favorites: Rotten Tomatoes 90%+", "movie", "movie/top_rated", pages = 8, ttlHours = 24 * 7, score = "rt", scoreMin = 90),
+        Shelf("critics-year", "Critics' Picks of the Past Year", "movie", "discover/movie", popular(50, "primary_release_date.gte" to "{-365d}"), pages = 6, ttlHours = 48, score = "rt", scoreMin = 90),
+        Shelf("best-picture", "Oscar Best Picture Winners", "movie", "", curated = AwardLists.BEST_PICTURE),
+        Shelf("oscar-winners", "Oscar Winners", "movie", "discover/movie", mapOf("sort_by" to "vote_count.desc"), pages = 8, ttlHours = 24 * 7, score = "oscar"),
+        Shelf("palme", "Palme d'Or Winners (Cannes)", "movie", "", curated = AwardLists.PALME_DOR),
+        Shelf("metacritic", "Metacritic Must-See: 81+", "movie", "movie/top_rated", pages = 8, ttlHours = 24 * 7, score = "meta", scoreMin = 81),
+        Shelf("imdb8", "The IMDb 8+ Club", "movie", "movie/top_rated", pages = 10, ttlHours = 24 * 7, score = "imdb", scoreMin = 80),
+        Shelf("emmy", "Emmy-Winning Series", "tv", "discover/tv", mapOf("sort_by" to "vote_count.desc"), pages = 6, ttlHours = 24 * 7, score = "emmy"),
+        Shelf("cult-favs", "Audiences Loved It, Critics Didn't", "movie", "discover/movie", mapOf("sort_by" to "vote_count.desc"), pages = 8, ttlHours = 24 * 7, score = "cult"),
+        Shelf("critics-horror", "Critics' Favorite Horror", "movie", "discover/movie", best(300, "with_genres" to "27"), pages = 5, ttlHours = 24 * 7, score = "rt", scoreMin = 90),
+        Shelf("critics-comedy", "Critics' Favorite Comedies", "movie", "discover/movie", best(500, "with_genres" to "35"), pages = 5, ttlHours = 24 * 7, score = "rt", scoreMin = 92),
+        Shelf("critics-thriller", "Critics' Favorite Thrillers", "movie", "discover/movie", best(500, "with_genres" to "53"), pages = 5, ttlHours = 24 * 7, score = "rt", scoreMin = 92),
+        Shelf("critics-scifi", "Critics' Favorite Sci-Fi", "movie", "discover/movie", best(500, "with_genres" to "878"), pages = 5, ttlHours = 24 * 7, score = "rt", scoreMin = 90),
+        Shelf("critics-animation", "Critics' Favorite Animation", "movie", "discover/movie", best(300, "with_genres" to "16"), pages = 5, ttlHours = 24 * 7, score = "rt", scoreMin = 95),
+        Shelf("critics-docs", "Acclaimed Documentaries: RT 95%+", "movie", "discover/movie", best(100, "with_genres" to "99"), pages = 5, ttlHours = 24 * 7, score = "rt", scoreMin = 95),
+        Shelf("most-voted", "Everyone's Seen These: Most-Rated Movies", "movie", "discover/movie", mapOf("sort_by" to "vote_count.desc"), pages = 4, ttlHours = 24 * 7),
+        Shelf("box-office", "Biggest Box Office Hits", "movie", "discover/movie", mapOf("sort_by" to "revenue.desc"), pages = 4, ttlHours = 24 * 7),
+        Shelf("most-voted-tv", "Most-Watched Series of All Time", "tv", "discover/tv", mapOf("sort_by" to "vote_count.desc"), pages = 4, ttlHours = 24 * 7),
         Shelf("top-movies", "Top Rated Movies of All Time", "movie", "movie/top_rated", pages = 8, ttlHours = 24 * 7),
         Shelf("top-tv", "Top Rated Series of All Time", "tv", "tv/top_rated", pages = 5),
         Shelf("gems", "Hidden Gems", "movie", "discover/movie", best(150, "vote_count.lte" to "1500", "vote_average.gte" to "7.2"), pages = 5),
@@ -123,8 +141,17 @@ class Discover(private val app: CouchApp) {
         Shelf("zombie", "Zombies", "movie", "discover/movie", best(300), keyword = "zombie", keywordHint = 12377),
         Shelf("coming-of-age", "Coming of Age", "movie", "discover/movie", best(500), keyword = "coming of age", keywordHint = 10683),
         Shelf("sports", "Sports Movies", "movie", "discover/movie", best(300), keyword = "sports", keywordHint = 6075),
+        Shelf("cult-film", "Cult Classics", "movie", "discover/movie", best(300), keyword = "cult film"),
+        Shelf("twist", "Twist Endings", "movie", "discover/movie", best(1000), keyword = "twist ending"),
+        Shelf("spy", "Spy Movies", "movie", "discover/movie", best(500), keyword = "spy"),
+        Shelf("revenge", "Revenge Thrillers", "movie", "discover/movie", best(800), keyword = "revenge"),
+        Shelf("survival", "Survival Stories", "movie", "discover/movie", best(800), keyword = "survival"),
+        Shelf("road-trip", "Road Movies", "movie", "discover/movie", best(300), keyword = "road trip"),
+        Shelf("short", "Quick Watches: Under 90 Minutes", "movie", "discover/movie", best(1000, "with_runtime.lte" to "90")),
+        Shelf("epic", "Epics: 2½ Hours or More", "movie", "discover/movie", best(2000, "with_runtime.gte" to "150")),
 
         // Decades
+        Shelf("2020s", "Best of the 2020s", "movie", "discover/movie", decade(2020, 1500)),
         Shelf("2010s", "Best of the 2010s", "movie", "discover/movie", decade(2010, 3000)),
         Shelf("2000s", "Best of the 2000s", "movie", "discover/movie", decade(2000, 3000)),
         Shelf("1990s", "Best of the 90s", "movie", "discover/movie", decade(1990, 2000)),
@@ -166,90 +193,6 @@ class Discover(private val app: CouchApp) {
 
     fun shelf(id: String): Shelf? = shelves.firstOrNull { it.id == id }
 
-    // ---------------------------------------------------------------- genre pages
-
-    val genres: List<BrowseSource> = listOf(
-        BrowseSource("g-action", "Action", movieGenre = 28, tvGenre = 10759, localGenre = "Action"),
-        BrowseSource("g-comedy", "Comedy", movieGenre = 35, tvGenre = 35, localGenre = "Comedy"),
-        BrowseSource("g-horror", "Horror", movieGenre = 27, localGenre = "Horror"),
-        BrowseSource("g-thriller", "Thriller", movieGenre = 53, localGenre = "Thriller"),
-        BrowseSource("g-scifi", "Sci-Fi", movieGenre = 878, tvGenre = 10765, localGenre = "Sci-Fi"),
-        BrowseSource("g-drama", "Drama", movieGenre = 18, tvGenre = 18, localGenre = "Drama"),
-        BrowseSource("g-crime", "Crime", movieGenre = 80, tvGenre = 80, localGenre = "Crime"),
-        BrowseSource("g-romance", "Romance", movieGenre = 10749, localGenre = "Romance"),
-        BrowseSource("g-animation", "Animation", movieGenre = 16, tvGenre = 16, localGenre = "Animation"),
-        BrowseSource("g-family", "Family", movieGenre = 10751, tvGenre = 10751, localGenre = "Family"),
-        BrowseSource("g-docs", "Documentary", movieGenre = 99, tvGenre = 99, localGenre = "Documentary"),
-        BrowseSource("g-fantasy", "Fantasy", movieGenre = 14, tvGenre = 10765, localGenre = "Fantasy"),
-        BrowseSource("g-mystery", "Mystery", movieGenre = 9648, tvGenre = 9648, localGenre = "Mystery"),
-        BrowseSource("g-adventure", "Adventure", movieGenre = 12, tvGenre = 10759, localGenre = "Adventure"),
-        BrowseSource("g-war", "War", movieGenre = 10752, tvGenre = 10768, localGenre = "War"),
-        BrowseSource("g-western", "Western", movieGenre = 37, tvGenre = 37, localGenre = "Western"),
-        BrowseSource("g-history", "History", movieGenre = 36, localGenre = "History"),
-        BrowseSource("g-music", "Music", movieGenre = 10402, localGenre = "Music"),
-    )
-
-    fun source(id: String): BrowseSource? = genres.firstOrNull { it.id == id }
-
-    private val collections = HashMap<String, Pair<String, List<String>>>()
-
-    /**
-     * Everything in your library for a genre, best first. kind is "movie" or "series", sort is
-     * "popular" or "top". With a TMDB key, TMDB's list for the genre comes first (matched to your
-     * library), then titles your provider files under that genre.
-     */
-    suspend fun collection(src: BrowseSource, kind: String, sort: String): List<String> = withContext(Dispatchers.IO) {
-        val key = "${src.id}|$kind|$sort"
-        // The TMDB key is part of the stamp, so adding one refreshes the page.
-        val stamp = libraryStamp() + "|" + enabled
-        synchronized(collections) { collections[key] }?.let { if (it.first == stamp) return@withContext it.second }
-        val ids = ArrayList<String>()
-        val groups = HashSet<String>()
-        if (enabled) {
-            val shelf = collectionShelf(src, kind, sort)
-            if (shelf != null) {
-                val idx = index(kind)
-                for (h in hits(shelf)) {
-                    val m = match(idx, h) ?: continue
-                    if (groups.add(m.groupKey)) ids += m.id
-                }
-            }
-        }
-        if (src.localGenre != null) {
-            val order = if (sort == "top") Sort.Rating else Sort.Recent
-            app.repo.browse(Filter(kind, genre = src.localGenre, sort = order), 0, 400).forEach {
-                if (groups.add(it.groupKey)) ids += it.id
-            }
-        }
-        // Don't remember an empty page while the library is still loading.
-        if (ids.isNotEmpty() || !app.sync.state.value.running) synchronized(collections) { collections[key] = stamp to ids }
-        ids
-    }
-
-    private fun collectionShelf(src: BrowseSource, kind: String, sort: String): Shelf? {
-        val tv = kind == "series"
-        val g = if (tv) src.tvGenre else src.movieGenre
-        if (g == 0) return null
-        val params = HashMap<String, String>()
-        if (sort == "top") {
-            params["sort_by"] = "vote_average.desc"
-            params["vote_count.gte"] = if (tv) "150" else "300"
-        } else {
-            params["sort_by"] = "popularity.desc"
-            params["vote_count.gte"] = if (tv) "20" else "50"
-        }
-        params["with_genres"] = g.toString()
-        return Shelf(
-            id = "col-${src.id}-$kind-$sort",
-            title = src.title,
-            type = if (tv) "tv" else "movie",
-            path = if (tv) "discover/tv" else "discover/movie",
-            params = params,
-            pages = 15,
-            ttlHours = 48,
-        )
-    }
-
     private fun libraryStamp() = "${app.sync.state.value.finishedAt}-${app.prefs.lastSync}"
 
     /** A few rows for the home screen: trending always, plus two "best of" rows that change daily. */
@@ -258,7 +201,7 @@ class Discover(private val app: CouchApp) {
         val day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
         val active = activeShelves()
         val now = setOf("trending-movies", "trending-tv", "trending-today", "popular-movies", "popular-tv", "new-movies", "new-tv", "on-air")
-        val rotating = active.filter { it.rtMin == 0 && it.months == null && it.id !in now }
+        val rotating = active.filter { it.score == null && it.months == null && it.id !in now }
         val seasonal = active.filter { it.months != null }
         val picks = listOfNotNull(shelf("trending-movies"), shelf("trending-tv")) + seasonal +
             listOf(rotating[day % rotating.size], rotating[(day * 7 + 3) % rotating.size]).distinct()
@@ -271,38 +214,71 @@ class Discover(private val app: CouchApp) {
         }
     }
 
-    /** One row, or null when there's no key or fewer than four matches in your library. */
+    /** One row, or null when a needed key is missing or fewer than four titles are in your library. */
     suspend fun row(s: Shelf, limit: Int = 30): Row? = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext null
-        if (s.rtMin > 0 && !hasRottenTomatoes) return@withContext null
+        if (s.curated == null && !enabled) return@withContext null
+        if (s.score != null && !hasOmdb) return@withContext null
         val kind = if (s.type == "tv") "series" else "movie"
         val idx = index(kind)
         val matched = LinkedHashMap<String, MatchKey>()
-        val want = if (s.rtMin > 0) 60 else limit
-        for (h in hits(s)) {
+        val want = if (s.score != null) 80 else limit
+        val source = s.curated?.map { (t, y) -> Hit("", t, t, y) } ?: hits(s)
+        for (h in source) {
             val m = match(idx, h) ?: continue
             if (!matched.containsKey(m.groupKey)) matched[m.groupKey] = m
             if (matched.size >= want) break
         }
         var ids = matched.values.map { it.id }
         val byId = app.db.items().getAll(ids).associateBy { it.id }
-        val rt = HashMap<String, String>()
-        if (s.rtMin > 0) {
-            for (id in ids) {
-                val item = byId[id] ?: continue
-                val score = app.meta.rottenTomatoes(item.title, item.year, series = kind == "series") ?: continue
-                if ((score.removeSuffix("%").toIntOrNull() ?: 0) >= s.rtMin) rt[id] = score
+        val labels = HashMap<String, String>()
+        if (s.score != null) {
+            val ranked = HashMap<String, Double>()
+            // A few lookups at a time; answers are cached for a month.
+            for (chunk in ids.chunked(6)) {
+                val results = coroutineScope {
+                    chunk.map { id ->
+                        async {
+                            val item = byId[id] ?: return@async null
+                            val sc = app.meta.scores(item.title, item.year, series = kind == "series") ?: return@async null
+                            judge(s, sc)?.let { id to it }
+                        }
+                    }.awaitAll()
+                }
+                results.filterNotNull().forEach { (id, v) ->
+                    ranked[id] = v.first
+                    labels[id] = v.second
+                }
             }
-            ids = ids.filter { rt.containsKey(it) }
-                .sortedByDescending { rt[it]?.removeSuffix("%")?.toIntOrNull() ?: 0 }
-                .take(limit)
+            ids = ids.filter { ranked.containsKey(it) }.sortedByDescending { ranked[it] }.take(limit)
+        } else {
+            ids = ids.take(limit)
         }
         val cards = ids.mapNotNull { byId[it] }.filter { !it.hidden }.map { item ->
             val c = app.repo.cardOf(item)
-            val score = rt[item.id]
-            if (score == null) c else c.copy(subtitle = listOfNotNull("RT $score", c.subtitle).joinToString(" · "))
+            val label = labels[item.id]
+            if (label == null) c else c.copy(subtitle = listOfNotNull(label, c.subtitle).joinToString(" · "))
         }
         if (cards.size < 4) null else Row("disc-${s.id}", s.title, cards)
+    }
+
+    /** Whether a title passes a critics/awards row, with its sort value and a short label. */
+    private fun judge(s: Shelf, sc: MetaService.Scores): Pair<Double, String>? {
+        val min = s.scoreMin
+        return when (s.score) {
+            "rt" -> sc.rt?.takeIf { it >= min }?.let { it.toDouble() to "RT $it%" }
+            "meta" -> sc.meta?.takeIf { it >= min }?.let { it.toDouble() to "Metacritic $it" }
+            "imdb" -> sc.imdb?.takeIf { it * 10 >= min && sc.votes >= 25_000 }?.let { it to "IMDb $it" }
+            "oscar" -> Regex("""Won (\d+) Oscars?""").find(sc.awards.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                ?.let { n -> n.toDouble() to (if (n == 1) "Won 1 Oscar" else "Won $n Oscars") }
+            "emmy" -> Regex("""Won (\d+) Primetime Emmys?""").find(sc.awards.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                ?.let { n -> n.toDouble() to (if (n == 1) "Won 1 Emmy" else "Won $n Emmys") }
+            "cult" -> {
+                val imdb = sc.imdb ?: return null
+                val rt = sc.rt ?: return null
+                if (imdb >= 7.3 && rt <= 60 && sc.votes >= 20_000) imdb to "IMDb $imdb · RT $rt%" else null
+            }
+            else -> null
+        }
     }
 
     // ---------------------------------------------------------------- TMDB lists

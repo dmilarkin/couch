@@ -146,7 +146,7 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     }
                     val plot = ep?.plot ?: meta?.overview ?: info.plot ?: item.plot
                     if (plot != null) {
-                        Text(plot, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
+                        PlotText(plot, if (ep != null) "S${ep.season} E${ep.number} · ${ep.title}" else item.title, maxLines = 3)
                     }
                 }
                 Row(Modifier.padding(start = ScreenPad, top = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

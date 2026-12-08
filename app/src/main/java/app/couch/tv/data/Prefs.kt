@@ -163,7 +163,8 @@ class Prefs(ctx: Context) {
         }
 
     /** OMDb's free plan allows 1,000 lookups a day; keep Couch's own use well below that. */
-    fun takeOmdbBudget(maxPerDay: Int = 300): Boolean {
+    // OMDb's free key allows 1,000 a day; leave room for details pages and the key check.
+    fun takeOmdbBudget(maxPerDay: Int = 600): Boolean {
         val day = (System.currentTimeMillis() / 86_400_000L).toInt()
         val used = if (sp.getInt("omdbDay", -1) == day) sp.getInt("omdbUsed", 0) else 0
         if (used >= maxPerDay) return false

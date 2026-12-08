@@ -99,6 +99,17 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.rememberCoroutineScope
 
 // ---------------------------------------------------------------- posters
 
@@ -299,7 +310,7 @@ fun TabPill(label: String, selected: Boolean, modifier: Modifier = Modifier, onC
 }
 
 @Composable
-fun TopBar(nav: Nav, sync: CatalogSync.State, phoneQr: String? = null) {
+fun TopBar(nav: Nav, sync: CatalogSync.State, phoneQr: String? = null, updateReady: Boolean = false) {
     val showQr = phoneQr != null && nav.tab != Tab.Settings
     Box(Modifier.fillMaxWidth()) {
     Row(
@@ -309,7 +320,8 @@ fun TopBar(nav: Nav, sync: CatalogSync.State, phoneQr: String? = null) {
         Text("Couch", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(end = 22.dp))
         Row(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Tab.entries.forEach { t ->
-                TabPill(t.label, selected = nav.tab == t) { nav.tab = t }
+                // A dot on Settings when a new version of Couch is ready to install.
+                TabPill(if (t == Tab.Settings && updateReady) "${t.label} •" else t.label, selected = nav.tab == t) { nav.tab = t }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -398,7 +410,27 @@ fun <T> SidePanel(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0.5f) }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        // A panel opened by holding OK would otherwise "click" its first option: the remote keeps
+        // repeating the held OK and then releases it inside the panel. Ignore OK until a fresh press.
+        var freshPress by remember { mutableStateOf(false) }
+        Box(
+            Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+                if (!e.isSelectKey()) return@onPreviewKeyEvent false
+                when (e.type) {
+                    KeyEventType.KeyDown -> {
+                        if (e.nativeKeyEvent.repeatCount == 0) freshPress = true
+                        !freshPress
+                    }
+                    KeyEventType.KeyUp -> {
+                        val stray = !freshPress
+                        freshPress = false
+                        stray
+                    }
+                    else -> false
+                }
+            },
+            contentAlignment = Alignment.CenterEnd,
+        ) {
             Column(
                 Modifier
                     .fillMaxHeight()
@@ -694,5 +726,105 @@ fun DetailsLayout(
                     },
             ) { bottom() }
         }
+    }
+}
+
+
+/** OK on the remote, however the TV reports it. */
+fun KeyEvent.isSelectKey(): Boolean = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
+
+/**
+ * A plot or description. Shows a few lines; when the text is longer, it becomes focusable
+ * ("More" appears) and OK opens the whole thing.
+ */
+@Composable
+fun PlotText(text: String, title: String, maxLines: Int, modifier: Modifier = Modifier, fontSize: Int = 15) {
+    var overflow by remember(text) { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    val body = @Composable { focused: Boolean ->
+        Column {
+            Text(
+                text,
+                fontSize = fontSize.sp,
+                lineHeight = (fontSize + 7).sp,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+                color = Color.White.copy(alpha = if (focused) 1f else 0.9f),
+                onTextLayout = { r -> if (r.hasVisualOverflow) overflow = true },
+            )
+            if (overflow) {
+                Text(
+                    if (focused) "Press OK to read more" else "More ›",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (focused) Accent else Faint,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+    if (!overflow) {
+        Box(modifier) { body(false) }
+    } else {
+        var focused by remember { mutableStateOf(false) }
+        Surface(
+            onClick = { open = true },
+            // Pulled left by its padding so the text lines up with the title above.
+            modifier = modifier.offset(x = (-8).dp).onFocusChanged { focused = it.isFocused },
+            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = Color.White,
+                focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                focusedContentColor = Color.White,
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        ) {
+            Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { body(focused) }
+        }
+    }
+    if (open) FullTextDialog(title, text) { open = false }
+}
+
+/** The whole description, scrollable with up and down. Back closes it. */
+@Composable
+fun FullTextDialog(title: String, text: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0.75f) }
+        val scroll = rememberScrollState()
+        val scope = rememberCoroutineScope()
+        val fr = remember { FocusRequester() }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .width(760.dp)
+                    .heightIn(max = 460.dp)
+                    .background(PanelBg, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 34.dp, vertical = 28.dp)
+                    .focusRequester(fr)
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            Key.DirectionDown -> { scope.launch { scroll.animateScrollTo(scroll.value + 160) }; true }
+                            Key.DirectionUp -> { scope.launch { scroll.animateScrollTo(scroll.value - 160) }; true }
+                            else -> if (e.isSelectKey()) { onDismiss(); true } else false
+                        }
+                    }
+                    .focusable(),
+            ) {
+                Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.padding(top = 14.dp).weight(1f, fill = false).verticalScroll(scroll)) {
+                    Text(text, fontSize = 18.sp, lineHeight = 28.sp, color = Color.White.copy(alpha = 0.92f))
+                }
+                Text(
+                    if (scroll.maxValue > 0) "Up and down to scroll · Back to close" else "Back or OK to close",
+                    fontSize = 12.sp,
+                    color = Faint,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
+            }
+        }
+        LaunchedEffect(Unit) { fr.tryFocus(60) }
     }
 }

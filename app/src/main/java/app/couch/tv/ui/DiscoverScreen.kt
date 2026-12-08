@@ -46,7 +46,7 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
     val memory = remember { nav.focusMemory["discover"] }
 
     LaunchedEffect(sync.finishedAt, cfg.tmdbKey.isNotBlank()) {
-        if (!app.discover.enabled) return@LaunchedEffect
+        // Without a TMDB key only the award lists can load; the rest skip themselves.
         if (nav.discoverRows != null && rows.isNotEmpty()) return@LaunchedEffect
         loading = true
         val out = ArrayList<DataRow>()
@@ -81,17 +81,11 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
             state = nav.list("discover"),
             contentPadding = PaddingValues(bottom = 40.dp),
         ) {
-            // Browse by genre: each opens a full page.
-            item(key = "genres") {
-                ChipRow("Genres", app.discover.genres.map { it.id to it.title }, nav.list("chips-genres")) { id ->
-                    nav.push(Screen.Collection(id))
-                }
-            }
             if (!app.discover.enabled) {
                 item(key = "nokey") {
                     Text(
-                        "Add a free TMDB key in the phone remote's Settings to unlock trending lists, Best of A24, Best Horror and " +
-                            "dozens more rows below, and to fill the genre pages.",
+                        "Add a free TMDB key in the phone remote's Settings to unlock trending lists, critics' favorites, Best of A24 " +
+                            "and dozens more rows. The award winners below work without one.",
                         fontSize = 14.sp,
                         color = Muted,
                         modifier = Modifier.padding(horizontal = ScreenPad, vertical = 16.dp).width(760.dp),
@@ -123,23 +117,6 @@ fun DiscoverScreen(app: CouchApp, nav: Nav) {
                         Text("Finding more…", fontSize = 13.sp, color = Faint)
                     }
                 }
-            }
-        }
-    }
-}
-
-/** A labelled row of small buttons, e.g. Action, Comedy, Horror... */
-@Composable
-private fun ChipRow(title: String, chips: List<Pair<String, String>>, state: LazyListState, onClick: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = ScreenPad, bottom = 10.dp))
-        LazyRow(
-            state = state,
-            contentPadding = PaddingValues(horizontal = ScreenPad),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(chips, key = { it.first }) { (id, label) ->
-                ActionButton(label) { onClick(id) }
             }
         }
     }

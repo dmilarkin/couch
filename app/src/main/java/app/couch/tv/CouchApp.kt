@@ -46,6 +46,7 @@ class CouchApp : Application(), ImageLoaderFactory {
         private set
     lateinit var discover: Discover
         private set
+    val updater by lazy { Updater(this) }
 
     // Background work: a failure gets written to the problem report instead of closing the app.
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> CrashLog.note(e) })
@@ -161,5 +162,21 @@ class CouchApp : Application(), ImageLoaderFactory {
         ImageLoader.Builder(this)
             .okHttpClient(http)
             .crossfade(true)
+            // Posters can eat memory fast on a TV; keep the in-memory cache modest.
+            .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.15).build() }
             .build()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        CrashLog.note("Android asked Couch to free memory (level $level). ${CrashLog.memoryLine(this)}")
+        // Running low while on screen: drop cached posters first, before Android starts closing apps.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            try {
+                coil.Coil.imageLoader(this).memoryCache?.clear()
+            } catch (e: Exception) {
+                // ignore
+            }
+        }
+        CrashLog.flush()
+    }
 }

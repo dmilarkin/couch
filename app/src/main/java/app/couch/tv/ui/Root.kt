@@ -17,6 +17,21 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.couch.tv.CouchApp
 import app.couch.tv.data.CatalogSync
 import app.couch.tv.remote.RemoteCommand
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.couch.tv.CrashLog
+import app.couch.tv.Updater
 
 @Composable
 fun CouchRoot(app: CouchApp) {
@@ -39,7 +54,16 @@ fun CouchRoot(app: CouchApp) {
         }
     }
 
+    // After a crash, say so once and point to the report.
+    var crashNotice by remember { mutableStateOf(CrashLog.hasUnseen()) }
+
     Box(Modifier.fillMaxSize().background(Bg)) {
+        if (crashNotice) {
+            CrashNotice {
+                CrashLog.markSeen()
+                crashNotice = false
+            }
+        }
         val firstSync = app.prefs.lastSync == 0L
         when {
             !cfg.isConfigured -> SetupScreen(app)
@@ -52,7 +76,6 @@ fun CouchRoot(app: CouchApp) {
                     is Screen.Show -> key(s.id) { SeriesScreen(app, nav, s.id) }
                     is Screen.Player -> key(s.req) { PlayerScreen(app, nav, s.req) }
                     Screen.LibraryFilter -> LibraryFilterScreen(app, nav)
-                    is Screen.Collection -> key(s.id) { CollectionScreen(app, nav, s.id) }
                 }
             }
         }
@@ -75,6 +98,34 @@ fun MainScreen(app: CouchApp, nav: Nav, sync: CatalogSync.State) {
         val cfg by app.prefs.config.collectAsState()
         // Recomputed when settings change (e.g. pairing switched on), and on each tab switch.
         val qr = remember(cfg.requirePairing, nav.tab) { app.quickQrUrl() }
-        TopBar(nav, sync, qr)
+        val upd by app.updater.state.collectAsState()
+        TopBar(nav, sync, qr, updateReady = upd.phase == Updater.Phase.Available)
+    }
+}
+
+
+/** Shown once after Couch closed unexpectedly. */
+@Composable
+private fun CrashNotice(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        val fr = remember { FocusRequester() }
+        Column(
+            Modifier
+                .width(560.dp)
+                .background(PanelBg, RoundedCornerShape(18.dp))
+                .padding(30.dp),
+        ) {
+            Text("Couch closed unexpectedly last time", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "A problem report was saved. To send it, open the phone remote and go to Settings, then Problem report. " +
+                    "It says what Couch was doing just before, without your login or stream addresses.",
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                color = Muted,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            ActionButton("OK", Modifier.padding(top = 22.dp).focusRequester(fr), primary = true) { onDismiss() }
+        }
+        LaunchedEffect(Unit) { fr.tryFocus(80) }
     }
 }

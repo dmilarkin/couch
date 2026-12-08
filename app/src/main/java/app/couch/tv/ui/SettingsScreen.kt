@@ -31,6 +31,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.couch.tv.AutoStart
 import app.couch.tv.BuildConfig
 import app.couch.tv.CrashLog
+import app.couch.tv.Updater
 import app.couch.tv.CouchApp
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -60,6 +61,7 @@ private val USER_AGENTS = listOf(
 fun SettingsScreen(app: CouchApp, nav: Nav) {
     val cfg by app.prefs.config.collectAsState()
     val sync by app.sync.state.collectAsState()
+    val upd by app.updater.state.collectAsState()
     val scope = rememberCoroutineScope()
     var picker by remember { mutableStateOf<SettingsPicker?>(null) }
     var langs by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -84,6 +86,27 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 40.dp),
         ) {
+            item { Section("Couch") }
+            item {
+                val title = when (upd.phase) {
+                    Updater.Phase.Available -> "Update to build ${upd.latest}"
+                    Updater.Phase.Unknown, Updater.Phase.NeedsPermission -> "Install the latest build"
+                    Updater.Phase.Downloading -> "Downloading update…"
+                    else -> "Check for updates"
+                }
+                SettingRow(title, app.updater.summary(upd)) {
+                    when (upd.phase) {
+                        Updater.Phase.Available, Updater.Phase.Unknown, Updater.Phase.NeedsPermission -> app.updater.install()
+                        Updater.Phase.Checking, Updater.Phase.Downloading, Updater.Phase.Installing -> Unit
+                        else -> app.updater.check()
+                    }
+                }
+            }
+            if (upd.phase == Updater.Phase.UpToDate) {
+                item {
+                    SettingRow("Reinstall the latest build", "Downloads couch.apk again from GitHub, if something seems off") { app.updater.install() }
+                }
+            }
             item { Section("Library") }
             item {
                 val last = app.prefs.lastSync
@@ -190,7 +213,8 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
                 item {
                     InfoRow(
                         "Last crash: ${report.lineSequence().firstOrNull()?.substringBefore(" ·") ?: ""}",
-                        "Open Settings in the phone remote to copy the full report.",
+                        report.lineSequence().drop(1).firstOrNull()?.take(90)?.let { "$it. " }.orEmpty() +
+                            "To send the full report: phone remote > Settings > Problem report.",
                     )
                 }
             }
