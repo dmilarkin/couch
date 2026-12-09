@@ -1,5 +1,28 @@
 package app.couch.tv.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.Surface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,6 +83,22 @@ private val USER_AGENTS = listOf(
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" to "Web browser",
 )
 
+/** Settings categories, in the order they're listed. */
+private enum class SetCat(val label: String, val icon: SetIcon, val color: Color, val gapBefore: Boolean = false) {
+    Account("Account", SetIcon.Person, Color(0xFF8E8E93)),
+    Updates("Software update", SetIcon.Update, Color(0xFF0A84FF)),
+    Library("Library", SetIcon.Library, Color(0xFFFF9F0A)),
+    Home("Home screen", SetIcon.Home, Color(0xFF5E5CE6)),
+    Playback("Playback", SetIcon.Play, Color(0xFFFF453A), gapBefore = true),
+    Subtitles("Subtitles", SetIcon.Subtitles, Color(0xFFE0A100)),
+    Live("Live TV", SetIcon.Tv, Color(0xFF30D158)),
+    Profiles("Profiles", SetIcon.People, Color(0xFFBF5AF2), gapBefore = true),
+    Remote("Phone remote", SetIcon.Phone, Color(0xFF32ADE6)),
+    Startup("Startup", SetIcon.Power, Color(0xFF636366)),
+    Services("Ratings and subtitles", SetIcon.Star, Color(0xFFFF375F), gapBefore = true),
+    About("About", SetIcon.Info, Color(0xFF636366)),
+}
+
 @Composable
 fun SettingsScreen(app: CouchApp, nav: Nav) {
     val cfg by app.prefs.config.collectAsState()
@@ -87,271 +126,414 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
         counts = Triple(app.db.items().visibleCount("movie"), app.db.items().visibleCount("series"), app.db.items().visibleCount("live"))
     }
 
-    Row(Modifier.fillMaxSize().padding(top = TopBarHeight + 6.dp, start = ScreenPad, end = ScreenPad)) {
-        LazyColumn(
-            Modifier.weight(1f).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 40.dp),
-        ) {
-            item { Section("Couch") }
-            item {
-                val title = when (upd.phase) {
-                    Updater.Phase.Available -> "Update to build ${upd.latest}"
-                    Updater.Phase.Unknown, Updater.Phase.NeedsPermission -> "Install the latest build"
-                    Updater.Phase.Downloading -> "Downloading update…"
-                    else -> "Check for updates"
-                }
-                SettingRow(title, app.updater.summary(upd)) {
-                    when (upd.phase) {
-                        Updater.Phase.Available, Updater.Phase.Unknown, Updater.Phase.NeedsPermission -> app.updater.install()
-                        Updater.Phase.Checking, Updater.Phase.Downloading, Updater.Phase.Installing -> Unit
-                        else -> app.updater.check()
-                    }
-                }
-            }
-            if (upd.phase == Updater.Phase.UpToDate) {
-                item {
-                    SettingRow("Reinstall the latest build", "Downloads couch.apk again from GitHub, if something seems off") { app.updater.install() }
-                }
-            }
-            item { Section("Library") }
-            item {
-                val last = app.prefs.lastSync
-                val detail = if (sync.running) {
-                    "Updating now, ${sync.percent}%: ${sync.detail}"
-                } else if (sync.warning != null) {
-                    sync.warning
-                } else {
-                    "%,d movies · %,d series · %,d channels".format(counts.first, counts.second, counts.third) +
-                        if (last > 0) " · updated ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(last))}" else ""
-                }
-                SettingRow("Refresh library", detail) { app.sync.start() }
-            }
-            item {
-                val hidden = cfg.hiddenLangs.size + cfg.hiddenCats.size
-                SettingRow("Library filter", if (hidden == 0) "Showing everything. Hide languages or categories you don't watch." else "$hidden languages or categories hidden") {
-                    nav.push(Screen.LibraryFilter)
-                }
-            }
-            item {
-                SettingRow("Preferred language", "${cfg.prefLang}. Picked first when a movie has several versions, and gets audio priority.") {
-                    picker = SettingsPicker.PrefLang
-                }
-            }
-            item { Section("Home screen") }
-            item {
-                val hidden = cfg.homeHidden.size
-                SettingRow(
-                    "Arrange Home rows",
-                    (if (cfg.homeOrder.isEmpty()) "Usual order" else "Your order") + if (hidden > 0) ", $hidden hidden" else ", all shown",
-                ) { picker = SettingsPicker.HomeRows }
-            }
-            item { Section("Profiles") }
-            item {
-                ToggleRow(
-                    "Use profiles",
-                    if (profiles.enabled) {
-                        "Watching as ${profiles.currentProfile?.name ?: "?"}. Each person has their own Continue Watching, watched marks, lists and favorite channels."
-                    } else {
-                        "Off. Switch on so each person in the house gets their own Continue Watching, watched marks and lists."
-                    },
-                    profiles.enabled,
-                ) { app.profiles.setEnabled(!profiles.enabled) }
-            }
-            if (profiles.enabled) {
-                items(profiles.list, key = { "profile-" + it.id }) { p ->
-                    SettingRow(
-                        (if (p.id == profiles.current) "✓  " else "") + p.name,
-                        if (p.id == profiles.current) "Watching now" else "OK to switch, rename or remove",
-                    ) {
-                        profileFor = p.id
-                        picker = SettingsPicker.Profile
-                    }
-                }
-                item {
-                    TvTextField(
-                        newProfile,
-                        { newProfile = it },
-                        "Add a profile",
-                        placeholder = "Name, then press Done on the keyboard",
-                        imeAction = ImeAction.Done,
-                        onIme = {
-                            if (newProfile.isNotBlank()) {
-                                app.profiles.add(newProfile)
-                                newProfile = ""
-                            }
-                        },
-                    )
-                }
-            }
-            item { Section("Startup") }
-            item {
-                ToggleRow(
-                    "Open Couch when the TV turns on",
-                    when {
-                        !cfg.autoStart -> "Skip the Google TV home screen and land straight in Couch"
-                        canAutoOpen -> "On. Couch opens whenever the TV wakes up."
-                        else -> "Almost there: Couch still needs the permission below"
-                    },
-                    cfg.autoStart,
-                ) {
-                    val turningOn = !cfg.autoStart
-                    app.prefs.update { it.copy(autoStart = turningOn) }
-                    AutoStart.sync(ctx)
-                    if (turningOn && !AutoStart.hasPermission(ctx) && !AutoStart.openPermissionScreen(ctx)) {
-                        picker = SettingsPicker.PermissionHelp
-                    }
-                }
-            }
-            if (cfg.autoStart && !canAutoOpen) {
-                item {
-                    SettingRow("Allow Couch to open itself", "Opens the TV setting. Switch Couch on under \"Display over other apps\", then press Back.") {
-                        if (!AutoStart.openPermissionScreen(ctx)) picker = SettingsPicker.PermissionHelp
-                    }
-                }
-            }
-            item { Section("Phone remote") }
-            item {
-                ToggleRow(
-                    "Phones need the QR code",
-                    if (cfg.requirePairing) "On: only phones that scanned the code can control the TV" else "Off: any phone on your Wi-Fi can open the address",
-                    cfg.requirePairing,
-                ) {
-                    app.prefs.update { it.copy(requirePairing = !it.requirePairing) }
-                }
-            }
-            item { Section("Playback") }
-            item {
-                ToggleRow(
-                    "Previews on movie and series pages",
-                    "Plays quietly in a window after a few seconds on a page",
-                    cfg.previews,
-                ) {
-                    app.prefs.update { it.copy(previews = !it.previews) }
-                }
-            }
-            item {
-                ToggleRow(
-                    "Match the video's frame rate",
-                    "Switches the TV to 24 Hz for films and 50 Hz for European TV, so motion is smooth. The screen may blink as it switches.",
-                    cfg.matchFrameRate,
-                ) {
-                    app.prefs.update { it.copy(matchFrameRate = !it.matchFrameRate) }
-                }
-            }
-            item {
-                ToggleRow("Play next episode automatically", null, cfg.autoplayNext) {
-                    app.prefs.update { it.copy(autoplayNext = !it.autoplayNext) }
-                }
-            }
-            item {
-                SettingRow("Subtitle language", SUB_LANGS.firstOrNull { it.first == cfg.subLang }?.second ?: cfg.subLang) {
-                    picker = SettingsPicker.SubLang
-                }
-            }
-            item {
-                SettingRow("Subtitle size", listOf("Small", "Medium", "Large", "Extra large")[cfg.subSize.coerceIn(0, 3)]) {
-                    app.prefs.update { it.copy(subSize = (it.subSize + 1) % 4) }
-                }
-            }
-            item {
-                ToggleRow("Subtitles on a dark box", "Easier to read over bright scenes", cfg.subBox) {
-                    app.prefs.update { it.copy(subBox = !it.subBox) }
-                }
-            }
-            item {
-                ToggleRow(
-                    "Find subtitles automatically",
-                    "When a title has none in your language, Couch looks on OpenSubtitles. If you watch with subtitles on, the best match is switched on for you.",
-                    cfg.autoSubs,
-                ) {
-                    app.prefs.update { it.copy(autoSubs = !it.autoSubs) }
-                }
-            }
-            item {
-                ToggleRow(
-                    "Live TV as HLS",
-                    if (cfg.liveFormat == "m3u8") "On (.m3u8). Turn off to use MPEG-TS if channels stutter or won't start." else "Off, using MPEG-TS (.ts)",
-                    cfg.liveFormat == "m3u8",
-                ) {
-                    app.prefs.update { it.copy(liveFormat = if (it.liveFormat == "m3u8") "ts" else "m3u8") }
-                }
-            }
-            item {
-                SettingRow("Player identity (User-Agent)", USER_AGENTS.firstOrNull { it.first == cfg.userAgent }?.second ?: cfg.userAgent) {
-                    picker = SettingsPicker.Ua
-                }
-            }
-            item {
-                ToggleRow("Show adult categories", "Takes effect after the library refreshes", cfg.showAdult) {
-                    app.prefs.update { it.copy(showAdult = !it.showAdult) }
-                    app.sync.start()
-                }
-            }
-            item { Section("Extras (add keys from your phone)") }
-            item { InfoRow("Artwork and ratings (TMDB)", if (cfg.tmdbKey.isNotBlank()) "Connected" else "Not set up. A free key adds backdrops, plots and TMDB ratings.") }
-            item { InfoRow("IMDb and Rotten Tomatoes (OMDb)", if (cfg.omdbKey.isNotBlank()) "Connected" else "Not set up (optional)") }
-            item {
-                val osDetail = when {
-                    cfg.osKey.isBlank() -> "Not set up (optional)"
-                    cfg.osUser.isNotBlank() -> "Connected as ${cfg.osUser}"
-                    else -> "Connected (add your account login for more downloads per day)"
-                }
-                InfoRow("Online subtitles (OpenSubtitles)", osDetail)
-            }
-            CrashLog.crash()?.let { report ->
-                item {
-                    InfoRow(
-                        "Last crash: ${report.lineSequence().firstOrNull()?.substringBefore(" ·") ?: ""}",
-                        report.lineSequence().drop(1).firstOrNull()?.take(90)?.let { "$it. " }.orEmpty() +
-                            "To send the full report: phone remote > Settings > Problem report.",
-                    )
-                }
-            }
-            item { Section("Account") }
-            item {
-                val a = app.prefs.account
-                val exp = a?.expires?.let { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()).format(Date(it * 1000)) }
-                InfoRow(
-                    "${cfg.username} @ ${cfg.server.removePrefix("http://").removePrefix("https://")}",
-                    listOfNotNull(a?.status, exp?.let { "expires $it" }, a?.let { "${it.maxConnections} connection" + if (it.maxConnections == 1) "" else "s" }).joinToString(" · "),
-                )
-            }
-            item {
-                SettingRow("Sign out", "Removes the login and the downloaded library from this TV") {
-                    scope.launchSafe { app.signOut() }
-                }
-            }
-            item {
-                Text(
-                    "Couch ${BuildConfig.VERSION_NAME}. This product uses the TMDB API but is not endorsed or certified by TMDB.",
-                    fontSize = 12.sp,
-                    color = Faint,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-            }
-        }
-        Spacer(Modifier.width(40.dp))
-        Column(Modifier.width(300.dp).padding(top = 10.dp)) {
-            Text("Phone remote", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(
-                if (cfg.requirePairing) {
-                    "Scan with your phone's camera to browse, search, pick what to watch and control playback. Only phones that scan this code can connect."
-                } else {
-                    "Scan with your phone's camera, or type the address below into any phone's browser on the same Wi-Fi."
-                },
-                fontSize = 13.sp,
-                color = Muted,
-                lineHeight = 19.sp,
-                modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
-            )
-            QrImage(url, 220.dp)
-            Text(url?.substringBefore("?") ?: "", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-            Spacer(Modifier.height(8.dp))
-            Text("Tip: in Safari, Share > Add to Home Screen makes it feel like an app.", fontSize = 12.sp, color = Faint)
+    // Which category is open on the right, kept while you visit other tabs.
+    var cat by remember { mutableStateOf(SetCat.entries.firstOrNull { it.name == nav.settingsCat } ?: SetCat.Updates) }
+    // The explanation for the focused setting, shown under the list rather than on every row.
+    var hint by remember { mutableStateOf<String?>(null) }
+    val setHint: (String?) -> Unit = { hint = it }
+    var inPane by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    // OK on a category goes into its settings, like Right does.
+    val enter: () -> Unit = { focusManager.moveFocus(FocusDirection.Right) }
+    val catMemory = rememberFocusMemory()
+    val catFocus = remember { HashMap<SetCat, FocusRequester>() }
+    LaunchedEffect(cat) {
+        nav.settingsCat = cat.name
+        nav.bigQrShown = cat == SetCat.Remote
+        hint = null
+    }
+    DisposableEffect(Unit) { onDispose { nav.bigQrShown = false } }
+    // Back from the settings on the right goes to the list of categories first.
+    BackHandler(enabled = inPane) {
+        try {
+            catFocus[cat]?.requestFocus()
+        } catch (e: Exception) {
+            // not on screen
         }
     }
 
+    val a = app.prefs.account
+    val host = cfg.server.removePrefix("http://").removePrefix("https://").substringBefore('/')
+    val expires = a?.expires?.let { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()).format(Date(it * 1000)) }
+
+    Row(Modifier.fillMaxSize().padding(top = TopBarHeight + 12.dp, start = ScreenPad, end = ScreenPad)) {
+        LazyColumn(
+            Modifier.width(300.dp).fillMaxHeight().restoreFocus(catMemory),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            contentPadding = PaddingValues(bottom = 40.dp),
+        ) {
+            item(key = "account") {
+                AccountCard(
+                    name = cfg.username.ifBlank { "Not signed in" },
+                    line = listOfNotNull(host.takeIf { it.isNotBlank() }, a?.status).joinToString(" · "),
+                    selected = cat == SetCat.Account,
+                    modifier = Modifier
+                        .focusKey(catMemory, SetCat.Account)
+                        .focusRequester(catFocus.getOrPut(SetCat.Account) { FocusRequester() }),
+                    onClick = enter,
+                ) { cat = SetCat.Account }
+            }
+            item(key = "gap0") { Spacer(Modifier.height(10.dp)) }
+            items(SetCat.entries.filter { it != SetCat.Account }, key = { it.name }) { c ->
+                Column {
+                    if (c.gapBefore) Spacer(Modifier.height(14.dp))
+                    CategoryRow(
+                        c,
+                        selected = cat == c,
+                        badge = when (c) {
+                            SetCat.Updates -> if (upd.phase == Updater.Phase.Available) "New" else null
+                            SetCat.Library -> if (sync.running) "${sync.percent}%" else null
+                            else -> null
+                        },
+                        modifier = Modifier
+                            .focusKey(catMemory, c)
+                            .focusRequester(catFocus.getOrPut(c) { FocusRequester() }),
+                        onClick = enter,
+                    ) { cat = c }
+                }
+            }
+        }
+        Spacer(Modifier.width(44.dp))
+        Column(Modifier.weight(1f).fillMaxHeight().onFocusChanged { inPane = it.hasFocus }) {
+            PaneTitle(
+                cat.label,
+                when (cat) {
+                    SetCat.Account -> "Your IPTV login on this TV"
+                    SetCat.Updates -> "Couch ${BuildConfig.VERSION_NAME}, build ${app.updater.current}"
+                    SetCat.Library -> "Everything your provider offers, filtered your way"
+                    SetCat.Home -> "What Home shows, and in what order"
+                    SetCat.Playback -> "How movies, series and channels play"
+                    SetCat.Subtitles -> "Language, size and finding them online"
+                    SetCat.Live -> "Channel streams, the guide and catch-up"
+                    SetCat.Profiles -> if (profiles.enabled) "Watching as ${profiles.currentProfile?.name ?: "?"}" else "Separate lists and history for each person"
+                    SetCat.Remote -> "Browse, search and control Couch from your phone"
+                    SetCat.Startup -> "What happens when the TV turns on"
+                    SetCat.Services -> "Free services that add artwork, scores and subtitles"
+                    SetCat.About -> "Couch ${BuildConfig.VERSION_NAME}"
+                },
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                key(cat) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                    ) {
+                        when (cat) {
+                            SetCat.Account -> {
+                                item { InfoLine("Username", cfg.username) }
+                                item { InfoLine("Server", host) }
+                                a?.status?.let { s -> item { InfoLine("Status", s) } }
+                                expires?.let { e -> item { InfoLine("Expires", e) } }
+                                a?.let { acc -> item { InfoLine("Connections", "${acc.maxConnections} at a time") } }
+                                item { GroupGap() }
+                                item {
+                                    PaneRow(
+                                        "Sign out",
+                                        hint = "Removes the login and the downloaded library from this TV. To use a different login, change it from your phone instead.",
+                                        chevron = false,
+                                        danger = true,
+                                        onHint = setHint,
+                                    ) { scope.launchSafe { app.signOut() } }
+                                }
+                            }
+                            SetCat.Updates -> {
+                                item { UpdateCard(BuildConfig.VERSION_NAME, app.updater.current, app.updater.summary(upd), upd.phase == Updater.Phase.Available) }
+                                item { GroupGap() }
+                                item {
+                                    val title = when (upd.phase) {
+                                        Updater.Phase.Available -> "Install build ${upd.latest}"
+                                        Updater.Phase.Unknown, Updater.Phase.NeedsPermission -> "Install the latest build"
+                                        Updater.Phase.Checking -> "Checking…"
+                                        Updater.Phase.Downloading -> "Downloading… ${upd.percent}%"
+                                        Updater.Phase.Installing -> "Installing…"
+                                        else -> "Check for updates"
+                                    }
+                                    PaneRow(title, chevron = false, hint = "Couch updates itself from GitHub. The TV asks you to confirm Install.", onHint = setHint) {
+                                        when (upd.phase) {
+                                            Updater.Phase.Available, Updater.Phase.Unknown, Updater.Phase.NeedsPermission -> app.updater.install()
+                                            Updater.Phase.Checking, Updater.Phase.Downloading, Updater.Phase.Installing -> Unit
+                                            else -> app.updater.check()
+                                        }
+                                    }
+                                }
+                                if (upd.phase == Updater.Phase.UpToDate) {
+                                    item {
+                                        PaneRow("Reinstall the latest build", chevron = false, hint = "Downloads couch.apk again from GitHub, if something seems off.", onHint = setHint) {
+                                            app.updater.install()
+                                        }
+                                    }
+                                }
+                            }
+                            SetCat.Library -> {
+                                item { Stats(listOf("Movies" to counts.first, "Series" to counts.second, "Channels" to counts.third)) }
+                                if (sync.running) {
+                                    item {
+                                        Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                                            Text("Updating, ${sync.percent}%  ·  ${sync.detail}", fontSize = 13.sp, color = Muted, maxLines = 1)
+                                            ProgressLine(sync.fraction, Modifier.padding(top = 6.dp).fillMaxWidth())
+                                        }
+                                    }
+                                }
+                                item { GroupGap() }
+                                item {
+                                    val last = app.prefs.lastSync
+                                    PaneRow(
+                                        "Refresh now",
+                                        value = if (sync.running) null else if (last > 0) ago(last) else null,
+                                        chevron = false,
+                                        hint = sync.warning ?: "Downloads the latest movies, series and channels from your provider. Couch also does this by itself once a day.",
+                                        onHint = setHint,
+                                    ) { app.sync.start() }
+                                }
+                                item {
+                                    val hidden = cfg.hiddenLangs.size + cfg.hiddenCats.size
+                                    PaneRow(
+                                        "Library filter",
+                                        value = if (hidden == 0) "Everything" else "$hidden hidden",
+                                        hint = "Hide languages or categories you don't watch, everywhere in Couch.",
+                                        onHint = setHint,
+                                    ) { nav.push(Screen.LibraryFilter) }
+                                }
+                                item {
+                                    PaneRow(
+                                        "Preferred language",
+                                        value = cfg.prefLang,
+                                        hint = "Picked first when a movie comes in several versions, and given audio priority.",
+                                        onHint = setHint,
+                                    ) { picker = SettingsPicker.PrefLang }
+                                }
+                                item {
+                                    PaneToggle("Adult categories", cfg.showAdult, hint = "Takes effect after the library refreshes.", onHint = setHint) {
+                                        app.prefs.update { it.copy(showAdult = !it.showAdult) }
+                                        app.sync.start()
+                                    }
+                                }
+                            }
+                            SetCat.Home -> {
+                                item {
+                                    val hidden = cfg.homeHidden.size
+                                    PaneRow(
+                                        "Arrange Home rows",
+                                        value = (if (cfg.homeOrder.isEmpty()) "Usual order" else "Your order") + if (hidden > 0) ", $hidden hidden" else "",
+                                        hint = "Show, hide and reorder rows. Rows like Genres change from day to day and move together.",
+                                        onHint = setHint,
+                                    ) { picker = SettingsPicker.HomeRows }
+                                }
+                                item { GroupGap() }
+                                item { Note("Hold OK on any poster to add it to Plan to Watch or My List, or to mark it watched, without opening it.") }
+                            }
+                            SetCat.Playback -> {
+                                item {
+                                    PaneToggle("Previews", cfg.previews, hint = "A title plays quietly in a window after a few seconds on its page.", onHint = setHint) {
+                                        app.prefs.update { it.copy(previews = !it.previews) }
+                                    }
+                                }
+                                item {
+                                    PaneToggle("Play next episode automatically", cfg.autoplayNext, hint = "Starts the next episode when one ends.", onHint = setHint) {
+                                        app.prefs.update { it.copy(autoplayNext = !it.autoplayNext) }
+                                    }
+                                }
+                                item {
+                                    PaneToggle(
+                                        "Match frame rate",
+                                        cfg.matchFrameRate,
+                                        hint = "Switches the TV to 24 Hz for films and 50 Hz for European channels, so motion is smooth. The screen may blink as it switches.",
+                                        onHint = setHint,
+                                    ) { app.prefs.update { it.copy(matchFrameRate = !it.matchFrameRate) } }
+                                }
+                                item { GroupGap() }
+                                item {
+                                    PaneRow(
+                                        "Player identity",
+                                        value = USER_AGENTS.firstOrNull { it.first == cfg.userAgent }?.second ?: "Custom",
+                                        hint = "Some providers only allow certain apps. If streams refuse to play, try another one.",
+                                        onHint = setHint,
+                                    ) { picker = SettingsPicker.Ua }
+                                }
+                            }
+                            SetCat.Subtitles -> {
+                                item {
+                                    PaneRow(
+                                        "Language",
+                                        value = SUB_LANGS.firstOrNull { it.first == cfg.subLang }?.second ?: cfg.subLang,
+                                        hint = "Used to pick subtitles in a stream and to find them online.",
+                                        onHint = setHint,
+                                    ) { picker = SettingsPicker.SubLang }
+                                }
+                                item {
+                                    PaneRow(
+                                        "Text size",
+                                        value = listOf("Small", "Medium", "Large", "Extra large")[cfg.subSize.coerceIn(0, 3)],
+                                        chevron = false,
+                                        hint = "OK to change. Also in the player's Subtitles menu.",
+                                        onHint = setHint,
+                                    ) { app.prefs.update { it.copy(subSize = (it.subSize + 1) % 4) } }
+                                }
+                                item {
+                                    PaneToggle("Dark box behind the text", cfg.subBox, hint = "Easier to read over bright scenes.", onHint = setHint) {
+                                        app.prefs.update { it.copy(subBox = !it.subBox) }
+                                    }
+                                }
+                                item { GroupGap() }
+                                item {
+                                    PaneToggle(
+                                        "Find subtitles automatically",
+                                        cfg.autoSubs,
+                                        hint = "When a title has none in your language, Couch looks on OpenSubtitles. If you watch with subtitles on, the best match is switched on for you.",
+                                        onHint = setHint,
+                                    ) { app.prefs.update { it.copy(autoSubs = !it.autoSubs) } }
+                                }
+                            }
+                            SetCat.Live -> {
+                                item {
+                                    PaneRow(
+                                        "Stream format",
+                                        value = if (cfg.liveFormat == "m3u8") "HLS" else "MPEG-TS",
+                                        chevron = false,
+                                        hint = "OK to switch. HLS suits most providers; try MPEG-TS if channels stutter or won't start.",
+                                        onHint = setHint,
+                                    ) { app.prefs.update { it.copy(liveFormat = if (it.liveFormat == "m3u8") "ts" else "m3u8") } }
+                                }
+                                item { GroupGap() }
+                                item { Note("TV guide is at the top of the Live tab's categories. Programmes marked ⟲ can be watched from the start.") }
+                                item { Note("Type a channel number on the remote to jump to it. Hold OK on a channel to add it to Favorites.") }
+                            }
+                            SetCat.Profiles -> {
+                                item {
+                                    PaneToggle(
+                                        "Use profiles",
+                                        profiles.enabled,
+                                        hint = "Each person gets their own Continue Watching, watched marks, lists and favorite channels. Couch asks who's watching when it opens.",
+                                        onHint = setHint,
+                                    ) { app.profiles.setEnabled(!profiles.enabled) }
+                                }
+                                if (profiles.enabled) {
+                                    item { GroupGap() }
+                                    items(profiles.list, key = { "profile-" + it.id }) { p ->
+                                        PaneRow(
+                                            p.name,
+                                            value = if (p.id == profiles.current) "Watching" else null,
+                                            leading = { ProfileDot(p) },
+                                            hint = if (p.id == profiles.current) "The profile in use. Rename profiles from your phone." else "OK to switch to ${p.name}, or remove it.",
+                                            onHint = setHint,
+                                        ) {
+                                            profileFor = p.id
+                                            picker = SettingsPicker.Profile
+                                        }
+                                    }
+                                    item {
+                                        TvTextField(
+                                            newProfile,
+                                            { newProfile = it },
+                                            "Add a profile",
+                                            placeholder = "Name, then Done on the keyboard",
+                                            imeAction = ImeAction.Done,
+                                            onIme = {
+                                                if (newProfile.isNotBlank()) {
+                                                    app.profiles.add(newProfile)
+                                                    newProfile = ""
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            SetCat.Remote -> {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
+                                        QrImage(url, 190.dp)
+                                        Spacer(Modifier.width(28.dp))
+                                        Column {
+                                            Text("Scan with your phone's camera", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                if (cfg.requirePairing) "Only phones that scan this code can connect." else "Or type this address in any browser on the same Wi-Fi:",
+                                                fontSize = 14.sp,
+                                                color = Muted,
+                                                lineHeight = 20.sp,
+                                                modifier = Modifier.padding(top = 6.dp),
+                                            )
+                                            Text(url?.substringBefore("?") ?: "", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                                        }
+                                    }
+                                }
+                                item { GroupGap() }
+                                item {
+                                    PaneToggle(
+                                        "Phones need the QR code",
+                                        cfg.requirePairing,
+                                        hint = if (cfg.requirePairing) "Only phones that scanned the code can control the TV." else "Any phone on your Wi-Fi can open the address.",
+                                        onHint = setHint,
+                                    ) { app.prefs.update { it.copy(requirePairing = !it.requirePairing) } }
+                                }
+                            }
+                            SetCat.Startup -> {
+                                item {
+                                    PaneToggle(
+                                        "Open Couch when the TV turns on",
+                                        cfg.autoStart,
+                                        hint = when {
+                                            !cfg.autoStart -> "Skip the Google TV home screen and land straight in Couch."
+                                            canAutoOpen -> "Couch opens whenever the TV wakes up."
+                                            else -> "Almost there: Couch still needs the permission below."
+                                        },
+                                        onHint = setHint,
+                                    ) {
+                                        val turningOn = !cfg.autoStart
+                                        app.prefs.update { it.copy(autoStart = turningOn) }
+                                        AutoStart.sync(ctx)
+                                        if (turningOn && !AutoStart.hasPermission(ctx) && !AutoStart.openPermissionScreen(ctx)) {
+                                            picker = SettingsPicker.PermissionHelp
+                                        }
+                                    }
+                                }
+                                if (cfg.autoStart && !canAutoOpen) {
+                                    item {
+                                        PaneRow(
+                                            "Allow Couch to open itself",
+                                            hint = "Opens the TV setting. Switch Couch on under \"Display over other apps\", then press Back.",
+                                            onHint = setHint,
+                                        ) { if (!AutoStart.openPermissionScreen(ctx)) picker = SettingsPicker.PermissionHelp }
+                                    }
+                                }
+                            }
+                            SetCat.Services -> {
+                                item { ServiceLine("TMDB", "Artwork, plots and ratings", cfg.tmdbKey.isNotBlank()) }
+                                item { ServiceLine("OMDb", "IMDb and Rotten Tomatoes scores", cfg.omdbKey.isNotBlank()) }
+                                item {
+                                    ServiceLine(
+                                        "OpenSubtitles",
+                                        if (cfg.osUser.isNotBlank()) "Subtitles, signed in as ${cfg.osUser}" else "Subtitles in any language",
+                                        cfg.osKey.isNotBlank(),
+                                    )
+                                }
+                                item { GroupGap() }
+                                item { Note("Keys are added and changed from your phone: Settings > Ratings and subtitles. All three are free.") }
+                            }
+                            SetCat.About -> {
+                                item { InfoLine("Version", "${BuildConfig.VERSION_NAME} (build ${app.updater.current})") }
+                                item { InfoLine("TV", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()) }
+                                CrashLog.crash()?.let { report ->
+                                    item {
+                                        InfoLine(
+                                            "Last crash",
+                                            report.lineSequence().firstOrNull()?.substringBefore(" ·") ?: "",
+                                        )
+                                    }
+                                }
+                                item { GroupGap() }
+                                item { Note("To send a problem report: phone remote > Settings > Problem report.") }
+                                item { Note("This product uses the TMDB API but is not endorsed or certified by TMDB.") }
+                            }
+                        }
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(64.dp).padding(bottom = 20.dp), contentAlignment = Alignment.BottomStart) {
+                hint?.let { Text(it, fontSize = 14.sp, color = Muted, lineHeight = 19.sp, maxLines = 2) }
+            }
+        }
+    }
     when (picker) {
         SettingsPicker.HomeRows -> {
             val groups = HomeLayout.ordered(cfg)
@@ -473,20 +655,232 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
     }
 }
 
-@Composable
-private fun Section(title: String) {
-    Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Faint, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+// ---------------------------------------------------------------- settings building blocks
+
+/** "5 min ago", "3 h ago", "2 days ago". */
+private fun ago(ms: Long): String {
+    val m = ((System.currentTimeMillis() - ms) / 60_000).coerceAtLeast(0)
+    return when {
+        m < 1 -> "Just now"
+        m < 60 -> "$m min ago"
+        m < 48 * 60 -> "${m / 60} h ago"
+        else -> "${m / (24 * 60)} days ago"
+    }
 }
 
 @Composable
-private fun SettingRow(label: String, detail: String?, onClick: () -> Unit) {
-    OptionRow(label = label, detail = detail, checked = false, onClick = onClick)
+private fun rowColors(selected: Boolean = false) = ClickableSurfaceDefaults.colors(
+    containerColor = if (selected) Color.White.copy(alpha = 0.10f) else Color.Transparent,
+    contentColor = Color.White,
+    focusedContainerColor = Color.White,
+    focusedContentColor = Color.Black,
+)
+
+@Composable
+private fun AccountCard(name: String, line: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit, onFocus: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(16.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.06f),
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).background(Brush.linearGradient(listOf(Color(0xFFF5C451), Color(0xFFE5845B))), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (line.isNotBlank()) {
+                    Text(line, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LocalContentColor.current.copy(alpha = 0.6f))
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun InfoRow(label: String, detail: String) {
-    Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Text(label, fontSize = 15.sp)
-        Text(detail, fontSize = 12.sp, color = Muted)
+private fun CategoryRow(c: SetCat, selected: Boolean, badge: String?, modifier: Modifier, onClick: () -> Unit, onFocus: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+        colors = rowColors(selected),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            SettingsIcon(c.icon, c.color, 32.dp)
+            Spacer(Modifier.width(14.dp))
+            Text(c.label, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (badge != null) {
+                Box(Modifier.background(Color(0xFF0A84FF), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text(badge, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaneTitle(title: String, subtitle: String) {
+    Column(Modifier.padding(bottom = 14.dp)) {
+        Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, fontSize = 14.sp, color = Muted, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A setting you open or press: label on the left, current value on the right. */
+@Composable
+private fun PaneRow(
+    label: String,
+    value: String? = null,
+    chevron: Boolean = true,
+    danger: Boolean = false,
+    hint: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    onHint: (String?) -> Unit,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onHint(hint) },
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.White.copy(alpha = 0.06f),
+            contentColor = if (danger) Color(0xFFFF6961) else Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = if (danger) Color(0xFFD70015) else Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
+    ) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(12.dp))
+            }
+            Text(label, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (value != null) {
+                Text(value, fontSize = 15.sp, maxLines = 1, color = LocalContentColor.current.copy(alpha = 0.55f), modifier = Modifier.padding(start = 12.dp))
+            }
+            if (chevron) Text("  ›", fontSize = 20.sp, color = LocalContentColor.current.copy(alpha = 0.4f))
+        }
+    }
+}
+
+/** An on/off setting with an iOS-style switch. */
+@Composable
+private fun PaneToggle(label: String, on: Boolean, hint: String? = null, onHint: (String?) -> Unit, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onHint(hint) },
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.White.copy(alpha = 0.06f),
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
+    ) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier
+                    .size(width = 46.dp, height = 28.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) Color(0xFF30D158) else Color(0xFF636366).copy(alpha = 0.6f)),
+                contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Box(Modifier.padding(3.dp).size(22.dp).clip(CircleShape).background(Color.White))
+            }
+        }
+    }
+}
+
+/** A fact, not a setting: label on the left, value on the right. */
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.035f), RoundedCornerShape(12.dp)).height(48.dp).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 15.sp, color = Muted, modifier = Modifier.width(150.dp))
+        Text(value, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+private fun GroupGap() {
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(text, fontSize = 14.sp, color = Faint, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+}
+
+@Composable
+private fun Stats(list: List<Pair<String, Int>>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        list.forEach { (label, n) ->
+            Column(
+                Modifier.weight(1f).background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 14.dp),
+            ) {
+                Text("%,d".format(n), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text(label, fontSize = 13.sp, color = Muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateCard(version: String, build: Int, summary: String, available: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp)).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(64.dp).background(Brush.linearGradient(listOf(Color(0xFF2B2B36), Color(0xFF111116))), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("C", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Accent)
+        }
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Couch $version", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text("Build $build", fontSize = 13.sp, color = Muted)
+            Text(summary, fontSize = 13.sp, color = if (available) Color(0xFF64D2FF) else Muted, modifier = Modifier.padding(top = 4.dp), maxLines = 2)
+        }
+    }
+}
+
+@Composable
+private fun ServiceLine(name: String, what: String, on: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp)).padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 16.sp)
+            Text(what, fontSize = 13.sp, color = Muted)
+        }
+        Box(Modifier.size(9.dp).background(if (on) Color(0xFF30D158) else Color(0xFF636366), CircleShape))
+        Text(if (on) "  Connected" else "  Not set up", fontSize = 14.sp, color = if (on) Color.White else Muted)
+    }
+}
+
+@Composable
+private fun ProfileDot(p: app.couch.tv.data.Profile) {
+    Box(Modifier.size(28.dp).background(profileColor(p), CircleShape), contentAlignment = Alignment.Center) {
+        Text(p.name.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }

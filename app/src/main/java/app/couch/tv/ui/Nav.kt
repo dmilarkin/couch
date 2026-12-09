@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import app.couch.tv.data.Category
 import app.couch.tv.data.Filter
@@ -33,9 +34,31 @@ sealed interface Screen {
 }
 
 /** A tiny back stack plus the bits of UI state worth keeping when you come back to a screen. */
+/** The app's navigation, for the few deep components (poster cards) that need it. */
+val LocalNav = staticCompositionLocalOf<Nav?> { null }
+
 class Nav {
     val stack = mutableStateListOf<Screen>(Screen.Main)
     var tab by mutableStateOf(Tab.Home)
+
+    /** The Settings category last open. */
+    var settingsCat: String = "Updates"
+
+    /** Settings is showing the big phone QR code, so the corner one steps aside. */
+    var bigQrShown by mutableStateOf(false)
+
+    /** Hold OK on a poster: the title the quick menu is open for. */
+    var titleMenu by mutableStateOf<Item?>(null)
+
+    /** A short message at the bottom of the screen ("Added to Plan to Watch"). */
+    var notice by mutableStateOf<String?>(null)
+    var noticeSerial by mutableStateOf(0)
+        private set
+
+    fun notify(text: String) {
+        notice = text
+        noticeSerial++
+    }
 
     val top: Screen get() = stack.last()
 

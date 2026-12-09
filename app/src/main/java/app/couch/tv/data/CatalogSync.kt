@@ -92,7 +92,7 @@ class CatalogSync(private val app: CouchApp) {
 
     fun start() {
         if (job?.isActive == true) return
-        job = app.scope.launch(Dispatchers.IO) {
+        job = app.scope.launch(app.background) {
             try {
                 run()
             } catch (e: Exception) {
@@ -323,11 +323,13 @@ class CatalogSync(private val app: CouchApp) {
                 val item = toItem(kind, raw, catMap, syncId, cfg, tags) ?: continue
                 if (kind == "live" && raw["tv_archive"] == "1") archive[item.id] = raw["tv_archive_duration"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
                 batch += item
-                if (batch.size >= 1000) {
+                if (batch.size >= 500) {
                     app.db.items().upsert(ArrayList(batch))
                     count += batch.size
                     batch.clear()
                     report(kind, count)
+                    // Steps aside while you're browsing, so the screen stays smooth.
+                    app.yieldToBrowsing()
                 }
             }
             reader.endArray()

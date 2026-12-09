@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -74,6 +73,8 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
     val sync by app.sync.state.collectAsState()
     // The TV guide replaces the channel list and the details when switched on (remembered).
     var guide by remember { mutableStateOf(nav.liveGuide) }
+    val catMemory = rememberFocusMemory()
+    val chMemory = rememberFocusMemory()
     // Typing a channel number on the remote tunes straight in.
     val numbers = rememberNumberEntry { n ->
         val req = app.repo.liveByNumber(n)
@@ -147,7 +148,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
     ) {
     Row(Modifier.fillMaxSize().padding(top = TopBarHeight + QrOverhang, start = ScreenPad, end = ScreenPad)) {
         LazyColumn(
-            Modifier.width(if (guide) 180.dp else 230.dp).fillMaxHeight().focusRestorer(),
+            Modifier.width(if (guide) 180.dp else 230.dp).fillMaxHeight().restoreFocus(catMemory),
             state = nav.list("live-cats"),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 30.dp),
@@ -155,6 +156,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
             item(key = "__guide") {
                 ListRow(
                     text = if (guide) "☰  Channel list" else "▦  TV guide",
+                    modifier = Modifier.focusKey(catMemory, "__guide"),
                     selected = false,
                     onFocus = {},
                     onClick = {
@@ -166,6 +168,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
             items(cats, key = { it.id }) { c ->
                 ListRow(
                     text = c.name,
+                    modifier = Modifier.focusKey(catMemory, c.id),
                     selected = c.id == selectedCat,
                     onFocus = { pendingCat = c.id },
                     onClick = { selectedCat = c.id },
@@ -180,7 +183,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
             favNote?.let { Text(it, fontSize = 13.sp, color = Accent, modifier = Modifier.padding(start = 12.dp, top = 8.dp)) }
         } else {
         LazyColumn(
-            Modifier.weight(1f).fillMaxHeight().focusRestorer(),
+            Modifier.weight(1f).fillMaxHeight().restoreFocus(chMemory),
             state = nav.list("live-ch-$selectedCat"),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(bottom = 30.dp),
@@ -188,7 +191,7 @@ fun LiveScreen(app: CouchApp, nav: Nav) {
             items(channels, key = { it.id }) { ch ->
                 ChannelRow(
                     ch = ch,
-                    modifier = if (ch.id == lastChannel) Modifier.focusRequester(channelFocus) else Modifier,
+                    modifier = (if (ch.id == lastChannel) Modifier.focusRequester(channelFocus) else Modifier).focusKey(chMemory, ch.id),
                     onFocus = {
                         focusedCh = ch
                         nav.focusMemory["live"] = ch.id
@@ -260,10 +263,10 @@ private fun timeRange(e: EpgEntry): String =
     if (e.start <= 0) "" else hhmm.format(Date(e.start * 1000)) + if (e.end > 0) " – " + hhmm.format(Date(e.end * 1000)) else ""
 
 @Composable
-private fun ListRow(text: String, selected: Boolean, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun ListRow(text: String, selected: Boolean, modifier: Modifier = Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,

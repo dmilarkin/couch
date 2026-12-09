@@ -33,6 +33,7 @@ An IPTV app for Google TV (built for a TCL set, works on any Android TV / Google
 - **Frame rate matching**: the TV switches to 24 Hz for films and 50 Hz for European TV, so pans don't judder. The screen may blink for a second when it switches. Switch off under Settings > Playback.
 - **Subtitles**: Couch remembers whether you watch with subtitles on. When a title has none in your language, it looks on OpenSubtitles in the background: with subtitles on, the best match is switched on for you; otherwise it waits at the top of the Subtitles menu. Text size and a dark box behind the text are under Settings > Playback, in the player's Subtitles menu, and on the phone. Subtitles found online can be moved sooner or later in 0.1 and 0.5 second steps if they're out of sync.
 - **Home screen control**: Settings > Home screen > Arrange Home rows (or the phone's Settings) shows, hides and reorders the rows on Home. Rows that change from day to day, like Genres or Decades, move as a group.
+- **Hold OK on any poster** (Home, Movies, Series, Discover, Search, More like this) to add it to Plan to Watch or My List, or mark it watched, without opening it.
 - **Surprise me**: a "Can't decide?" row on Home picks a well-rated movie or series you haven't seen. Press it again for another.
 - **Profiles** (off unless you switch them on, under Settings > Profiles): each person gets their own Continue Watching, watched marks, My List, Plan to Watch and favorite channels. The library, keys and settings are shared. Couch asks "Who's watching?" when it opens after a while away, and the phone's Home has buttons to switch.
 - **Backup**: the phone's Settings > Backup downloads a file with your login, keys, settings, watch history, lists, favorite channels and profiles. Restore it on a new TV or after a reinstall. Keep the file private, since it holds your passwords.
@@ -78,8 +79,6 @@ If your repo is private, Downloader can't reach the link. Download `couch.apk` f
 2. Scan it with the iPhone camera and tap the link. Type your provider's server, username and password (or paste the M3U link) and tap **Connect**.
 3. The TV downloads your library. Big providers take a minute or two.
 4. Meanwhile the phone opens the **Library filter**. Untick the languages you never watch (or tap "Only English"), then go through the Movies, Series and Live tabs to hide whole categories. Tap **Save**.
-
-Tip: in Safari, **Share → Add to Home Screen** turns the remote into an app icon.
 
 ## 4. Optional free extras
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,6 +66,7 @@ fun CouchRoot(app: CouchApp) {
     // After a crash, say so once and point to the report.
     var crashNotice by remember { mutableStateOf(CrashLog.hasUnseen()) }
 
+    CompositionLocalProvider(LocalNav provides nav) {
     Box(Modifier.fillMaxSize().background(Bg)) {
         if (crashNotice) {
             CrashNotice {
@@ -86,8 +88,11 @@ fun CouchRoot(app: CouchApp) {
                     is Screen.Player -> key(s.req) { PlayerScreen(app, nav, s.req) }
                     Screen.LibraryFilter -> LibraryFilterScreen(app, nav)
                 }
+                nav.titleMenu?.let { TitleMenu(app, nav, it) }
             }
         }
+        NoticeLine(nav)
+    }
     }
 }
 

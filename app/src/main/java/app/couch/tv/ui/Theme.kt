@@ -20,11 +20,11 @@ val ScreenPad = 48.dp
 val TopBarHeight = 56.dp
 
 /** The phone QR code in the top right corner. It hangs a little below the top bar. */
-val CornerQrSize = 92.dp
+val CornerQrSize = 70.dp
 /** Room to leave on the right of anything that sits level with the corner QR code. */
-val QrReserve = 116.dp
-/** Extra top padding for screens whose content would otherwise run under the QR code. */
-val QrOverhang = 46.dp
+val QrReserve = 90.dp
+/** Extra top padding for screens whose content would otherwise run under the QR code (and the library progress under it). */
+val QrOverhang = 50.dp
 
 @Composable
 fun CouchTheme(content: @Composable () -> Unit) {

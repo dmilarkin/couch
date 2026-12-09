@@ -270,6 +270,9 @@ abstract class CouchDb : RoomDatabase() {
 
         fun create(ctx: Context): CouchDb =
             Room.databaseBuilder(ctx, CouchDb::class.java, "couch.db")
+                // Reading while a library refresh writes: without this, low-memory TVs make every
+                // screen wait for each batch of the refresh.
+                .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                 .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration()
                 .build()

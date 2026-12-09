@@ -1,5 +1,6 @@
 package app.couch.tv.remote
 
+import app.couch.tv.BuildConfig
 import app.couch.tv.CouchApp
 import app.couch.tv.data.HomeLayout
 import app.couch.tv.CrashLog
@@ -234,6 +235,8 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             )
             .put("crashUnseen", CrashLog.hasUnseen())
             .put("update", updateJson())
+            .put("tv", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim())
+            .put("version", BuildConfig.VERSION_NAME)
             .put(
                 "nowPlaying",
                 if (np == null) {

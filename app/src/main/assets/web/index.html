@@ -136,6 +136,61 @@
   body.hasmini { padding-bottom: calc(150px + var(--safe-b)); }
   .ib { width: 34px; height: 30px; border-radius: 8px; background: var(--card2); font-size: 13px; flex: 0 0 auto; }
   .ib:disabled { opacity: .3; }
+  /* Settings, iOS style */
+  .s-hero { display: flex; align-items: center; gap: 14px; width: calc(100% - 32px); margin: 8px 16px 0; padding: 16px; border-radius: 18px; text-align: left;
+    background: radial-gradient(120% 140% at 100% 0%, rgba(245,196,81,.20), transparent 55%), linear-gradient(135deg, #2a2a33, #1c1c1e); }
+  .s-av { width: 58px; height: 58px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, #f5c451, #e5845b); color: #000; font-size: 26px; font-weight: 800; }
+  .s-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .s-name { font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .s-sub { font-size: 13px; color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s-pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: rgba(48,209,88,.16); color: var(--green); flex: none; }
+  .s-pill.warn { background: rgba(255,159,10,.16); color: #ff9f0a; }
+  .s-pill.off { background: rgba(142,142,147,.18); color: var(--muted); }
+  .s-hero .chev, .cell .chev { color: var(--faint); font-size: 20px; line-height: 1; flex: none; }
+  .s-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 16px 0; }
+  .s-stat { background: var(--card); border-radius: 14px; padding: 12px 12px 10px; }
+  .s-stat b { display: block; font-size: 21px; font-weight: 800; letter-spacing: -.4px; }
+  .s-stat span { font-size: 12px; color: var(--muted); }
+  .s-sync { margin: 10px 16px 0; }
+  .grp { background: var(--card); border-radius: 14px; margin: 20px 16px 0; overflow: hidden; }
+  .cell { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; width: 100%; text-align: left; position: relative; color: var(--text); }
+  .cell + .cell::before { content: ""; position: absolute; top: 0; right: 0; left: 14px; border-top: .5px solid var(--line); }
+  .grp .cell:has(> .ic) + .cell::before, .grp .cell:has(> .ic) + .cell:has(> .ic)::before { left: 56px; }
+  .cell .ic { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .cell .ic svg { width: 18px; height: 18px; }
+  .cell .lbl { flex: 1; min-width: 0; padding: 13px 0; font-size: 16px; }
+  .cell .lbl .sub2 { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
+  .cell .val { color: var(--muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+  .cell select.over { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; }
+  .cell:active { background: var(--card2); }
+  .cell.incell { padding: 8px 10px; gap: 8px; }
+  .cell.incell input { background: var(--card2); padding: 10px 12px; font-size: 15px; }
+  .s-tips .cell .val { max-width: 60%; }
+  .grp-note { font-size: 13px; color: var(--muted); margin: 8px 30px 0; line-height: 1.4; }
+  .grp-title { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin: 26px 30px -12px; }
+  .s-back { color: var(--blue); font-size: 17px; margin: 2px 8px 0; padding: 6px 8px; }
+  .s-head { display: flex; align-items: center; gap: 12px; margin: 4px 16px 2px; }
+  .s-head h1 { margin: 0; font-size: 28px; }
+  .s-head .ic { width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .s-head .ic svg { width: 22px; height: 22px; }
+  .s-badge { background: var(--blue); color: #fff; font-size: 12px; font-weight: 700; border-radius: 10px; padding: 2px 8px; flex: none; }
+  .s-badge.red { background: var(--red); }
+  .segc { display: flex; background: var(--card2); border-radius: 9px; padding: 2px; flex: none; }
+  .segc button { padding: 6px 12px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .segc button.on { background: #636366; color: #fff; }
+  .s-foot { text-align: center; font-size: 12px; color: var(--faint); margin: 28px 30px 6px; line-height: 1.5; }
+  .s-app { display: flex; align-items: center; gap: 16px; margin: 16px 16px 0; padding: 18px; background: var(--card); border-radius: 18px; }
+  .s-app > span:last-child { min-width: 0; flex: 1; }
+  .s-appic { width: 64px; height: 64px; flex: none; border-radius: 15px; background: linear-gradient(135deg, #2b2b36, #111116); color: var(--accent);
+    font-size: 34px; font-weight: 800; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 .5px rgba(255,255,255,.12) inset; }
+  .s-status { margin: 16px 16px 0; padding: 14px 16px; border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 2px; }
+  .s-status b { font-size: 16px; }
+  .s-status span { font-size: 13px; color: var(--muted); }
+  .s-status.good b { color: var(--green); }
+  .s-status.bad b { color: var(--red); }
+  .s-log { font: 11px/1.35 ui-monospace, Menlo, monospace; min-height: 180px; margin-top: 10px; }
+  .pav { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; flex: none; }
 </style>
 </head>
 <body>
@@ -208,7 +263,7 @@ function renderTabs(show) {
 }
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) setTab(b.dataset.tab); });
 
-function setTab(t) { tab = t; render(); if (typeof drawMini === "function") drawMini(); }
+function setTab(t) { if (t === "settings" && tab === "settings") setPage = null; tab = t; render(); if (typeof drawMini === "function") drawMini(); }
 function render() {
   stopPoll(); renderToken++;
   renderTabs(true);
@@ -644,164 +699,321 @@ async function ctl(cmd, value) {
 // ---------------------------------------------------------------- settings
 const SUB_LANGS = [["en","English"],["fr","French"],["es","Spanish"],["de","German"],["it","Italian"],["pt-PT","Portuguese"],["pt-BR","Portuguese (Brazil)"],["nl","Dutch"],["el","Greek"],["ar","Arabic"],["tr","Turkish"],["pl","Polish"],["ru","Russian"],["sv","Swedish"],["no","Norwegian"],["da","Danish"],["fi","Finnish"],["ro","Romanian"],["hu","Hungarian"],["cs","Czech"],["he","Hebrew"],["hi","Hindi"],["ja","Japanese"],["ko","Korean"],["zh-CN","Chinese (simplified)"],["fa","Persian"],["vi","Vietnamese"],["th","Thai"]];
 const UAS = [["VLC/3.0.20 LibVLC/3.0.20","VLC (default)"],["IPTVSmartersPro","IPTV Smarters"],["TiviMate/5.0.4 (Android 11)","TiviMate"],["okhttp/4.12.0","Plain Android"]];
+// ---------------------------------------------------------------- settings
+// iOS-style: a short list of categories, each opening its own page.
+let setPage = null;
+const SICON = {
+  update: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4.5 19.5h15"/>',
+  library: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 4.5v15M16.5 4.5v15M3 12h4.5M16.5 12H21"/>',
+  home: '<path d="M4 10.5 12 3.5l8 7V20H4z"/><rect x="10" y="14" width="4" height="6" rx="1"/>',
+  play: '<path d="M7.5 4.5 19.5 12 7.5 19.5z" fill="#fff" stroke="none"/>',
+  subs: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 12h3M12.5 12h5M6.5 15.5H14"/>',
+  tv: '<rect x="2.5" y="7" width="19" height="13" rx="2.5"/><path d="M8 2.5 12 7l4-4.5"/>',
+  people: '<circle cx="9" cy="8" r="3.2"/><path d="M2.8 19.5c0-6 12.4-6 12.4 0"/><circle cx="17" cy="8.8" r="2.4"/><path d="M16.8 13.6c2.7 0 4.6 1.6 4.6 4.9"/>',
+  star: '<path d="M12 3.1l2.5 5.6 6.1.6-4.6 4.1 1.3 6L12 16.4l-5.3 3 1.3-6-4.6-4.1 6.1-.6z" fill="#fff" stroke="none"/>',
+  backup: '<path d="M7 18.5a4.5 4.5 0 0 1-.4-9 6 6 0 0 1 11.5 1.5A4 4 0 0 1 17.5 18.5z"/><path d="M12 16v-5M9.8 13.2 12 11l2.2 2.2"/>',
+  report: '<path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5M9 13h7M9 16.5h7"/>',
+  person: '<circle cx="12" cy="8.2" r="4"/><path d="M4.5 20.5c0-8 15-8 15 0"/>',
+};
+const SPAGES = {
+  update: { t: "Software update", icon: "update", c: "#0a84ff" },
+  library: { t: "Library", icon: "library", c: "#ff9f0a" },
+  playback: { t: "Playback", icon: "play", c: "#ff453a" },
+  subs: { t: "Subtitles", icon: "subs", c: "#e0a100" },
+  live: { t: "Live TV", icon: "tv", c: "#30d158" },
+  home: { t: "Home screen", icon: "home", c: "#5e5ce6" },
+  profiles: { t: "Profiles", icon: "people", c: "#bf5af2" },
+  services: { t: "Ratings and subtitles", icon: "star", c: "#ff375f" },
+  backup: { t: "Backup", icon: "backup", c: "#32ade6" },
+  report: { t: "Problem report", icon: "report", c: "#8e8e93" },
+  account: { t: "IPTV account", icon: "person", c: "#8e8e93" },
+};
+const sicon = (k, color) => `<span class="ic" style="background:${color}"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SICON[k]}</svg></span>`;
+const subLangName = code => (SUB_LANGS.find(x => x[0] === code) || [code, code])[1];
+
+// Building blocks for the pages.
+const sNav = (page, value, extra = "") => { const p = SPAGES[page]; return `<button class="cell" data-sp="${page}">${sicon(p.icon, p.c)}<span class="lbl">${p.t}</span>${extra}${value != null ? `<span class="val">${esc(String(value))}</span>` : ""}<span class="chev">›</span></button>`; };
+const sToggle = (key, on, label) => `<button class="cell" data-toggle="${key}"><span class="lbl">${label}</span><span class="toggle ${on ? "on" : ""}"></span></button>`;
+const sInfo = (label, value) => `<div class="cell"><span class="lbl">${label}</span><span class="val">${esc(String(value ?? ""))}</span></div>`;
+const sAction = (id, label, value, danger) => `<button class="cell" id="${id}"><span class="lbl" style="${danger ? "color:var(--red)" : "color:var(--blue)"}">${label}</span>${value ? `<span class="val" id="${id}V">${esc(value)}</span>` : ""}</button>`;
+const sOpen = (id, label, value) => `<button class="cell" id="${id}"><span class="lbl">${label}</span>${value != null ? `<span class="val">${esc(value)}</span>` : ""}<span class="chev">›</span></button>`;
+const sSelect = (id, label, list, cur) => {
+  const curLabel = (list.find(x => x[0] === cur) || [cur, cur])[1];
+  return `<div class="cell"><span class="lbl">${label}</span><span class="val" id="${id}V">${esc(curLabel || "")}</span><span class="chev">›</span>
+    <select class="over" id="${id}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+};
+const sSeg = (id, label, list, cur) => `<div class="cell"><span class="lbl">${label}</span><span class="segc" id="${id}">${list.map(([v, l]) =>
+  `<button data-v="${esc(v)}" class="${String(v) === String(cur) ? "on" : ""}">${esc(l)}</button>`).join("")}</span></div>`;
+const sNote = t => `<p class="grp-note">${t}</p>`;
+const sTitle = t => `<div class="grp-title">${t}</div>`;
+
+function openSet(p) { setPage = p; renderSettings(); }
+
 async function renderSettings() {
   const my = renderToken;
-  view(`<h1>Settings</h1><div id="set"><div class="spinner"></div></div>`);
-  let langs = [];
-  try {
-    state = await api("/api/state");
-    const f = await api("/api/filter"); langs = f.langs.map(l => l.lang).filter(l => l !== "?");
-  } catch (e) { if (!state) { $("#set").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; } }
+  if (!state || !state.settings) view(`<h1>Settings</h1><div class="spinner"></div>`);
+  try { state = await api("/api/state"); } catch (e) { if (!state || !state.settings) { view(`<h1>Settings</h1><div class="empty">${esc(e.message)}</div>`); return; } }
   if (my !== renderToken) return;
-  const s = state.settings, a = state.account || {};
-  if (s.prefLang && !langs.includes(s.prefLang)) langs.unshift(s.prefLang);
-  const exp = a.expires ? new Date(a.expires * 1000).toLocaleDateString() : null;
-  const counts = state.counts || {};
-  const toggle = (id, on, label, sub) => `<button class="item" data-toggle="${id}"><div class="grow"><div>${label}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div><span class="toggle ${on ? "on" : ""}"></span></button>`;
-  const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("");
-  $("#set").innerHTML = `
-    <h3>Account</h3>
-    <div class="list"><div class="item"><div class="grow"><div class="ttl">${esc(state.username)}</div><div class="sub">${esc((state.server || "").replace(/^https?:\/\//, ""))}${a.status ? " · " + esc(a.status) : ""}${exp ? " · expires " + esc(exp) : ""}${a.maxConnections ? " · " + a.maxConnections + " connection" + (a.maxConnections > 1 ? "s" : "") : ""}</div></div></div>
-    <button class="item" id="changeLogin"><div class="grow">Change IPTV login</div><span class="muted">›</span></button></div>
+  if (setPage && SPAGES[setPage]) return renderSetPage(my);
+  setPage = null;
 
-    <h3>Couch on the TV</h3>
-    <div class="list">
-      <button class="item" id="updateTv"><div class="grow"><div id="updTitle">${state.update && state.update.phase === "Available" ? `Update to build ${state.update.latest}` : "Check for updates"}</div><div class="sub" id="updSub">${esc(state.update ? state.update.summary : "")}</div></div><span class="muted">›</span></button>
+  const s = state.settings, a = state.account || {}, counts = state.counts || {}, sy = state.sync || {}, u = state.update || {}, pr = state.profiles || {};
+  const host = (state.server || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const exp = a.expires ? new Date(a.expires * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : null;
+  const keysOn = [s.tmdb, s.omdb, s.os].filter(Boolean).length;
+  const last = sy.lastSync || state.lastSync;
+  view(`<h1>Settings</h1>
+    <button class="s-hero" data-sp="account">
+      <span class="s-av">${esc((state.username || "?").slice(0, 1).toUpperCase())}</span>
+      <span class="s-who"><span class="s-name">${esc(state.username || "Not signed in")}</span>
+        <span class="s-sub">${esc(host)}${a.status ? ` <span class="s-pill ${/active/i.test(a.status) ? "" : "warn"}">${esc(a.status)}</span>` : ""}</span>
+        <span class="s-sub">${[exp ? "Until " + exp : null, a.maxConnections ? a.maxConnections + " screen" + (a.maxConnections > 1 ? "s" : "") + " at a time" : null].filter(Boolean).map(esc).join(" · ")}</span></span>
+      <span class="chev">›</span>
+    </button>
+    <div class="s-stats">
+      <div class="s-stat"><b>${(counts.movie || 0).toLocaleString()}</b><span>Movies</span></div>
+      <div class="s-stat"><b>${(counts.series || 0).toLocaleString()}</b><span>Series</span></div>
+      <div class="s-stat"><b>${(counts.live || 0).toLocaleString()}</b><span>Channels</span></div>
     </div>
-
-    <h3>Library</h3>
-    <div class="list">
-      <button class="item" id="openFilter"><div class="grow"><div>Library filter</div><div class="sub">Choose which languages and categories show up</div></div><span class="muted">›</span></button>
-      <button class="item" id="refresh"><div class="grow"><div>Refresh library</div><div class="sub">${state.sync.running ? `Updating now, ${state.sync.percent || 0}%: ${esc(state.sync.detail || state.sync.stage)}` : state.sync.warning ? `<span style="color:var(--accent)">${esc(state.sync.warning)}</span>` : `${(counts.movie || 0).toLocaleString()} movies · ${(counts.series || 0).toLocaleString()} series · ${(counts.live || 0).toLocaleString()} channels`}</div></div></button>
+    ${sy.running ? `<div class="s-sync"><span class="small muted">Updating the library · ${sy.percent || 0}%</span><div class="prog"><i style="width:${sy.percent || 0}%"></i></div></div>` : ""}
+    <div class="grp">
+      ${sNav("update", u.phase === "Available" ? null : (u.current ? "Build " + u.current : null), u.phase === "Available" ? `<span class="s-badge">New</span>` : "")}
+      ${sNav("library", sy.running ? (sy.percent || 0) + "%" : last ? ago(last) : null)}
     </div>
-
-    <h3>Preferences</h3>
-    <div class="list" style="padding:4px 14px 14px">
-      <label>Preferred language (picked first when a movie has several versions)</label><select id="prefLang">${opt(langs.map(l => [l, l]), s.prefLang)}</select>
-      <label>Subtitle language</label><select id="subLang">${opt(SUB_LANGS, s.subLang)}</select>
-      <label>Live TV format</label><select id="liveFormat">${opt([["m3u8", "HLS (.m3u8), recommended"], ["ts", "MPEG-TS (.ts)"]], s.liveFormat)}</select>
-      <label>Player identity (try another if streams are refused)</label><select id="userAgent">${opt(UAS.some(u => u[0] === s.userAgent) ? UAS : UAS.concat([[s.userAgent, s.userAgent]]), s.userAgent)}</select>
+    <div class="grp">
+      ${sNav("playback")}
+      ${sNav("subs", subLangName(s.subLang))}
+      ${sNav("live", s.liveFormat === "ts" ? "MPEG-TS" : "HLS")}
+      ${sNav("home")}
     </div>
-    <div class="list" style="margin-top:10px">
-      ${toggle("previews", s.previews !== false, "Previews on movie and series pages", "Plays quietly in a window on the TV after a few seconds on a page")}
-      ${toggle("autoplayNext", s.autoplayNext, "Play next episode automatically")}
-      ${toggle("matchFrameRate", s.matchFrameRate !== false, "Match the video's frame rate", "24 Hz for films, 50 Hz for European TV, so motion is smooth. The TV may blink as it switches")}
-      ${toggle("showAdult", s.showAdult, "Show adult categories", "The library refreshes when you change this")}
+    <div class="grp">
+      ${sNav("profiles", pr.enabled ? (pr.currentName || "On") : "Off")}
+      ${sNav("services", keysOn + " of 3")}
     </div>
-
-    <h3>Subtitles</h3>
-    <div class="list" style="padding:4px 14px 14px">
-      <label>Text size</label><select id="subSize">${opt([["0", "Small"], ["1", "Medium"], ["2", "Large"], ["3", "Extra large"]], String(s.subSize ?? 1))}</select>
+    <div class="grp">
+      ${sNav("backup")}
+      ${sNav("report", null, `<span id="repDot"></span>`)}
     </div>
-    <div class="list" style="margin-top:10px">
-      ${toggle("subBox", !!s.subBox, "Subtitles on a dark box", "Easier to read over bright scenes")}
-      ${toggle("autoSubs", s.autoSubs !== false, "Find subtitles automatically", "When a title has none in your language, the TV looks on OpenSubtitles. If you watch with subtitles on, the best match is switched on for you")}
-    </div>
+    <p class="s-foot">Couch ${esc(state.version || "")}${state.tv ? " on " + esc(state.tv) : ""}<br>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`);
+  $$("[data-sp]").forEach(b => b.onclick = () => openSet(b.dataset.sp));
+  api("/api/diagnostics").then(dg => { const d = $("#repDot"); if (d && dg.crash && my === renderToken) d.innerHTML = `<span class="s-badge red">!</span>`; }).catch(() => {});
+}
 
-    <h3>Home screen</h3>
-    <p class="small muted" style="margin:0 16px 8px">Show, hide and reorder the rows on the TV's Home. Rows that change daily, like Genres, move together.</p>
-    <div class="list" id="homeRows"><div class="item"><div class="grow muted">Loading…</div></div></div>
-
-    <h3>Profiles</h3>
-    <div class="list" id="profiles"></div>
-
-    <h3>Backup</h3>
-    <div class="list" style="padding:4px 14px 14px">
-      <p class="small" style="margin:8px 0 12px">Saves your login, keys, settings, what you've watched, your lists, favorite channels and profiles to a file on this phone. Restore it on a new TV, or after a reinstall. Keep the file private: it has your passwords in it.</p>
-      <div class="row"><a class="btn small" href="/api/backup.json?t=${encodeURIComponent(TOKEN || "")}" download>Download backup</a>
-      <label class="btn small">Restore from a file<input type="file" id="restoreFile" accept=".json,application/json" style="display:none"></label></div>
-    </div>
-
-    <h3>Ratings, artwork and subtitles (all free, all optional)</h3>
-    <div class="list" style="padding:4px 14px 14px">
-      <label>TMDB API key ${s.tmdb ? "· <span style='color:var(--green)'>saved</span>" : ""}</label>
-      <input id="tmdbKey" placeholder="${s.tmdb ? "Leave empty to keep the saved key" : "API key or read access token"}" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <div class="hint">Backdrops, plots and TMDB ratings. <a href="https://www.themoviedb.org/settings/api" target="_blank">Get a key</a></div>
-      <label>OMDb API key ${s.omdb ? "· <span style='color:var(--green)'>saved</span>" : ""}</label>
-      <input id="omdbKey" placeholder="${s.omdb ? "Leave empty to keep the saved key" : "Adds IMDb and Rotten Tomatoes scores"}" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <div class="hint">Needs TMDB too. <a href="https://www.omdbapi.com/apikey.aspx" target="_blank">Get a key</a></div>
-      <label>OpenSubtitles API key ${s.os ? "· <span style='color:var(--green)'>saved</span>" : ""}</label>
-      <input id="osKey" placeholder="${s.os ? "Leave empty to keep the saved key" : "From your OpenSubtitles API consumers page"}" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <div class="hint"><a href="https://www.opensubtitles.com/en/consumers" target="_blank">Create a free API consumer</a>. Adding your account login below raises the daily download limit.</div>
-      <label>OpenSubtitles username</label><input id="osUser" value="${esc(s.osUser || "")}" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <label>OpenSubtitles password</label><input id="osPass" type="password" placeholder="Leave empty to keep">
-      <div style="height:14px"></div><button class="btn primary block" id="saveKeys">Save</button>
-      ${s.keyCheck ? `<div class="hint" style="margin-top:12px">Last check${s.keyCheckAt ? ` (${ago(s.keyCheckAt)})` : ""}: ${esc(s.keyCheck)}</div>` : ""}
-      <div class="hint">Couch uses each key when it opens, at most twice a day, so keys that expire when unused (like OpenSubtitles) stay active.</div>
-    </div>
-    <div id="diag"></div>
-    <p class="small" style="margin-top:20px">This product uses the TMDB API but is not endorsed or certified by TMDB. Tip: Share › Add to Home Screen makes this feel like an app.</p>`;
-
-  // Problem reports: the last crash and the last error the app recovered from.
-  api("/api/diagnostics?seen=1").then(dg => {
-    if (my !== renderToken) return;
-    const has = dg.crash || dg.error;
-    $("#diag").innerHTML = `<h3>Problem report</h3><div class="list" style="padding:4px 14px 14px">
-      <p class="small" style="margin:8px 0 0">${dg.crash ? "Couch saved a report about its last crash." : has ? "No crashes recorded, but here's the last error Couch recovered from." : "No crashes recorded. If Couch misbehaves, the report below still shows what it was doing."}
-      Open it as text and use Safari's Share button to send it, or tap the box and copy everything.</p>
-      <div style="height:10px"></div><a class="btn small" href="/api/report.txt?t=${encodeURIComponent(TOKEN || "")}" target="_blank">Open report as text</a>
-      <textarea readonly style="font:11px/1.35 ui-monospace,Menlo,monospace;min-height:170px;margin-top:10px" onfocus="this.select()">${esc(dg.report || "")}</textarea>
-      ${has ? `<div style="height:12px"></div><button class="btn small" id="clearDiag">Clear reports</button>` : ""}</div>`;
-    const cd = $("#clearDiag"); if (cd) cd.onclick = async () => { try { await api("/api/diagnostics", {}); renderSettings(); toast("Cleared"); } catch (e) { toast(e.message); } };
-  }).catch(() => {});
-
+async function renderSetPage(my) {
+  const page = setPage, P = SPAGES[page];
+  const s = state.settings, a = state.account || {}, counts = state.counts || {}, sy = state.sync || {}, u = state.update || {};
   const save = async (body, msg) => { try { const r = await api("/api/settings", body); state = r.state; toast(msg || "Saved"); } catch (e) { toast(e.message); } };
-  $("#changeLogin").onclick = () => renderSetup(true);
-  $("#openFilter").onclick = () => setTab("filter");
-  $("#refresh").onclick = async () => { try { await api("/api/sync", {}); toast("Refreshing the library on your TV"); } catch (e) { toast(e.message); } };
-  // Updates: first tap checks GitHub; when a new build is there, the next tap installs it on the TV.
-  $("#updateTv").onclick = async () => {
-    const u = state.update || {};
-    const install = u.phase === "Available" || u.phase === "Unknown" || u.phase === "NeedsPermission";
-    try {
-      await api("/api/update", { action: install ? "install" : "check" });
-      if (install) toast("Downloading the update on your TV. Confirm Install on the TV when it asks.");
-      for (let i = 0; i < 60 && tab === "settings"; i++) {
-        await new Promise(r => setTimeout(r, 1000));
-        state = await api("/api/state");
-        const v = state.update || {};
-        const t = $("#updTitle"), sub = $("#updSub"); if (!t) return;
-        t.textContent = v.phase === "Available" ? `Update to build ${v.latest}` : "Check for updates";
-        sub.textContent = v.summary || "";
-        if (v.phase !== "Checking" && v.phase !== "Downloading") break;
-      }
-    } catch (e) { toast(e.message); }
+  const shell = inner => {
+    view(`<button class="s-back" id="sBack">‹ Settings</button><div class="s-head">${sicon(P.icon, P.c)}<h1>${esc(P.t)}</h1></div>${inner}<div style="height:24px"></div>`);
+    $("#sBack").onclick = () => openSet(null);
   };
-  ["prefLang", "subLang", "liveFormat", "userAgent"].forEach(id => { $("#" + id).onchange = e => save({ [id]: e.target.value }); });
-  $("#subSize").onchange = e => save({ subSize: Number(e.target.value) });
-  drawProfiles(state.profiles || {});
-  api("/api/home/layout", {}).then(r => { if (my === renderToken) drawHomeRows(r); }).catch(() => {});
-  $("#restoreFile").onchange = async e => {
-    const f = e.target.files && e.target.files[0]; if (!f) return;
-    let data;
-    try { data = JSON.parse(await f.text()); } catch (err) { toast("That file isn't a Couch backup"); return; }
-    if (!confirm("Restore this backup on the TV? Settings and keys are replaced. Watch history and lists are merged with what's on the TV.")) { e.target.value = ""; return; }
-    try { const r = await api("/api/restore", data); toast(r.note || "Restored"); renderSettings(); } catch (err) { toast(err.message); }
-  };
-  $$("[data-toggle]").forEach(b => b.onclick = () => {
-    const k = b.dataset.toggle; const t = $(".toggle", b); const on = !t.classList.contains("on");
-    t.classList.toggle("on", on); save({ [k]: on });
-  });
-  $("#saveKeys").onclick = () => {
-    const body = {};
-    ["tmdbKey", "omdbKey", "osKey", "osPass"].forEach(id => { const v = $("#" + id).value.trim(); if (v) body[id] = v; });
-    const u = $("#osUser").value.trim(); if (u !== (s.osUser || "")) body.osUser = u;
-    if (!Object.keys(body).length) { toast("Nothing to save"); return; }
-    save(body, "Saved. Checking the keys…").then(() => {
-      renderSettings();
-      // The TV tests new keys in the background; show the result when it's in.
-      setTimeout(() => { if (tab === "settings") renderSettings(); }, 5000);
+  const bindCommon = () => {
+    $$("[data-toggle]").forEach(b => b.onclick = () => {
+      const k = b.dataset.toggle; const t = $(".toggle", b); const on = !t.classList.contains("on");
+      t.classList.toggle("on", on); save({ [k]: on });
     });
+    $$("select.over").forEach(el => el.onchange = e => {
+      const v = e.target.value; const lab = e.target.options[e.target.selectedIndex].text;
+      const out = $("#" + el.id + "V"); if (out) out.textContent = lab;
+      save({ [el.id]: el.id === "subSize" ? Number(v) : v });
+    });
+    $$(".segc").forEach(g => $$("button", g).forEach(b => b.onclick = () => {
+      $$("button", g).forEach(x => x.classList.toggle("on", x === b));
+      save({ [g.id]: g.id === "subSize" ? Number(b.dataset.v) : b.dataset.v });
+    }));
   };
+
+  if (page === "update") {
+    const install = x => x.phase === "Available" || x.phase === "Unknown" || x.phase === "NeedsPermission";
+    shell(`<div class="s-app"><span class="s-appic">C</span><span><span class="s-name">Couch ${esc(state.version || "")}</span>
+        <span class="s-sub">Build ${esc(String(u.current || ""))}</span><span class="s-sub" id="updSub">${esc(u.summary || "")}</span></span></div>
+      <div class="wrap" style="margin-top:16px"><button class="btn primary block" id="updateTv">${u.phase === "Available" ? "Install build " + u.latest : install(u) ? "Install the latest build" : "Check for updates"}</button></div>
+      ${sNote("Couch updates itself from GitHub. The TV downloads the new version and asks you to confirm Install.")}`);
+    $("#updateTv").onclick = async () => {
+      const v0 = state.update || {};
+      try {
+        await api("/api/update", { action: install(v0) ? "install" : "check" });
+        if (install(v0)) toast("Downloading on the TV. Confirm Install there when it asks.");
+        for (let i = 0; i < 60 && tab === "settings" && setPage === "update"; i++) {
+          await new Promise(r => setTimeout(r, 1000));
+          state = await api("/api/state");
+          const v = state.update || {};
+          const b = $("#updateTv"), sub = $("#updSub"); if (!b) return;
+          b.textContent = v.phase === "Available" ? "Install build " + v.latest : install(v) ? "Install the latest build" : "Check for updates";
+          sub.textContent = v.summary || "";
+          if (v.phase !== "Checking" && v.phase !== "Downloading") break;
+        }
+      } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+
+  if (page === "library") {
+    let langs = [];
+    try { const f = await api("/api/filter"); langs = f.langs.map(l => l.lang).filter(l => l !== "?"); } catch (e) { }
+    if (my !== renderToken) return;
+    if (s.prefLang && !langs.includes(s.prefLang)) langs.unshift(s.prefLang);
+    const last = sy.lastSync || state.lastSync;
+    shell(`<div class="s-stats">
+        <div class="s-stat"><b>${(counts.movie || 0).toLocaleString()}</b><span>Movies</span></div>
+        <div class="s-stat"><b>${(counts.series || 0).toLocaleString()}</b><span>Series</span></div>
+        <div class="s-stat"><b>${(counts.live || 0).toLocaleString()}</b><span>Channels</span></div></div>
+      ${sy.running ? `<div class="s-sync"><span class="small muted">${esc(sy.detail || sy.stage || "Updating")} · ${sy.percent || 0}%</span><div class="prog"><i style="width:${sy.percent || 0}%"></i></div></div>` : ""}
+      <div class="grp">${sAction("refresh", "Refresh now", sy.running ? "Updating…" : last ? "Updated " + ago(last) : null)}</div>
+      ${sy.warning ? sNote(`<span style="color:var(--accent)">${esc(sy.warning)}</span>`) : sNote("Couch also refreshes the library by itself once a day.")}
+      <div class="grp">
+        ${sOpen("openFilter", "Library filter")}
+        ${sSelect("prefLang", "Preferred language", langs.map(l => [l, l]), s.prefLang)}
+      </div>
+      ${sNote("The filter hides languages and categories you don't watch, everywhere in Couch. The preferred language is picked first when a movie comes in several versions.")}
+      <div class="grp">${sToggle("showAdult", s.showAdult, "Adult categories")}</div>
+      ${sNote("Takes effect after the library refreshes.")}`);
+    bindCommon();
+    $("#refresh").onclick = async () => { try { await api("/api/sync", {}); toast("Refreshing the library on your TV"); } catch (e) { toast(e.message); } };
+    $("#openFilter").onclick = () => setTab("filter");
+    return;
+  }
+
+  if (page === "playback") {
+    const uas = UAS.some(x => x[0] === s.userAgent) ? UAS : UAS.concat([[s.userAgent, "Custom"]]);
+    shell(`<div class="grp">
+        ${sToggle("previews", s.previews !== false, "Previews")}
+        ${sToggle("autoplayNext", s.autoplayNext, "Play next episode automatically")}
+        ${sToggle("matchFrameRate", s.matchFrameRate !== false, "Match frame rate")}
+      </div>
+      ${sNote("Previews play a title quietly in a window after a few seconds on its page. Frame rate matching switches the TV to 24 Hz for films and 50 Hz for European channels, so motion is smooth; the screen may blink as it switches.")}
+      <div class="grp">${sSelect("userAgent", "Player identity", uas, s.userAgent)}</div>
+      ${sNote("Some providers only allow certain apps. If streams refuse to play, try another one.")}`);
+    bindCommon();
+    return;
+  }
+
+  if (page === "subs") {
+    shell(`<div class="grp">
+        ${sSelect("subLang", "Language", SUB_LANGS, s.subLang)}
+        ${sSeg("subSize", "Text size", [["0", "S"], ["1", "M"], ["2", "L"], ["3", "XL"]], String(s.subSize ?? 1))}
+        ${sToggle("subBox", !!s.subBox, "Dark box behind the text")}
+      </div>
+      <div class="grp">${sToggle("autoSubs", s.autoSubs !== false, "Find subtitles automatically")}</div>
+      ${sNote("When a title has none in your language, the TV looks on OpenSubtitles. If you watch with subtitles on, the best match is switched on for you. Subtitles found online can be moved sooner or later from the Remote tab while playing.")}`);
+    bindCommon();
+    return;
+  }
+
+  if (page === "live") {
+    shell(`<div class="grp">${sSeg("liveFormat", "Stream format", [["m3u8", "HLS"], ["ts", "MPEG-TS"]], s.liveFormat)}</div>
+      ${sNote("HLS suits most providers. Switch to MPEG-TS if channels stutter or won't start.")}
+      ${sTitle("Good to know")}
+      <div class="grp s-tips">
+        <div class="cell"><span class="lbl">TV guide</span><span class="val">Top of the Live tab</span></div>
+        <div class="cell"><span class="lbl">Catch-up</span><span class="val">Programmes marked ⟲</span></div>
+        <div class="cell"><span class="lbl">Channel numbers</span><span class="val">Type them on the remote</span></div>
+        <div class="cell"><span class="lbl">Favorites</span><span class="val">Hold OK on a channel</span></div>
+      </div>`);
+    bindCommon();
+    return;
+  }
+
+  if (page === "home") {
+    shell(`${sNote("Show, hide and reorder the rows on the TV's Home. Rows that change daily, like Genres, move together.")}
+      <div class="grp" id="homeRows"><div class="cell"><span class="lbl muted">Loading…</span></div></div>
+      ${sNote("Tip: hold OK on any poster on the TV to add it to Plan to Watch or My List.")}`);
+    api("/api/home/layout", {}).then(r => { if (my === renderToken) drawHomeRows(r); }).catch(e => toast(e.message));
+    return;
+  }
+
+  if (page === "profiles") {
+    shell(`<div class="grp" id="profiles"></div><div id="profilesMore"></div>`);
+    drawProfiles(state.profiles || {});
+    return;
+  }
+
+  if (page === "services") {
+    const svc = (name, what, on, link, linkText, inputs) => `<div class="grp">
+      <div class="cell"><span class="lbl"><b>${name}</b><span class="sub2">${what}</span></span><span class="s-pill ${on ? "" : "off"}">${on ? "Connected" : "Not set up"}</span></div>
+      ${inputs}
+      <a class="cell" href="${link}" target="_blank"><span class="lbl" style="color:var(--blue)">${linkText}</span><span class="chev">↗</span></a></div>`;
+    const inp = (id, ph, type = "text", value = "") => `<div class="cell incell"><input id="${id}" type="${type}" placeholder="${esc(ph)}" value="${esc(value)}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>`;
+    shell(`${sNote("All free and optional. Keys are saved on the TV.")}
+      ${svc("TMDB", "Artwork, plots and ratings", s.tmdb, "https://www.themoviedb.org/settings/api", "Get a free key",
+        inp("tmdbKey", s.tmdb ? "Saved · type to replace" : "API key or read access token"))}
+      ${svc("OMDb", "IMDb and Rotten Tomatoes scores", s.omdb, "https://www.omdbapi.com/apikey.aspx", "Get a free key",
+        inp("omdbKey", s.omdb ? "Saved · type to replace" : "API key (needs TMDB too)"))}
+      ${svc("OpenSubtitles", "Subtitles in any language", s.os, "https://www.opensubtitles.com/en/consumers", "Create a free API consumer",
+        inp("osKey", s.os ? "Saved · type to replace" : "API key") + inp("osUser", "Username (optional, more downloads)", "text", s.osUser || "") + inp("osPass", "Password (leave empty to keep)", "password"))}
+      <div class="wrap" style="margin-top:18px"><button class="btn primary block" id="saveKeys">Save</button></div>
+      ${s.keyCheck ? sNote(`Last check${s.keyCheckAt ? ` (${ago(s.keyCheckAt)})` : ""}: ${esc(s.keyCheck)}`) : ""}
+      ${sNote("Couch uses each key when it opens, at most twice a day, so keys that expire when unused (like OpenSubtitles) stay active.")}`);
+    $("#saveKeys").onclick = () => {
+      const body = {};
+      ["tmdbKey", "omdbKey", "osKey", "osPass"].forEach(id => { const v = $("#" + id).value.trim(); if (v) body[id] = v; });
+      const usr = $("#osUser").value.trim(); if (usr !== (s.osUser || "")) body.osUser = usr;
+      if (!Object.keys(body).length) { toast("Nothing to save"); return; }
+      save(body, "Saved. Checking the keys…").then(() => {
+        renderSettings();
+        setTimeout(() => { if (tab === "settings" && setPage === "services") renderSettings(); }, 5000);
+      });
+    };
+    return;
+  }
+
+  if (page === "backup") {
+    shell(`<div class="grp">
+        <a class="cell" href="/api/backup.json?t=${encodeURIComponent(TOKEN || "")}" download><span class="lbl" style="color:var(--blue)">Download backup</span><span class="chev">↓</span></a>
+        <label class="cell"><span class="lbl" style="color:var(--blue)">Restore from a file</span><span class="chev">›</span><input type="file" id="restoreFile" accept=".json,application/json" style="display:none"></label>
+      </div>
+      ${sNote("A backup holds your login, keys, settings, what you've watched, your lists, favorite channels and profiles. Restore it on a new TV or after a reinstall. Keep the file private: it has your passwords in it.")}`);
+    $("#restoreFile").onchange = async e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      let data;
+      try { data = JSON.parse(await f.text()); } catch (err) { toast("That file isn't a Couch backup"); return; }
+      if (!confirm("Restore this backup on the TV? Settings and keys are replaced. Watch history and lists are merged with what's on the TV.")) { e.target.value = ""; return; }
+      try { const r = await api("/api/restore", data); toast(r.note || "Restored"); } catch (err) { toast(err.message); }
+    };
+    return;
+  }
+
+  if (page === "report") {
+    shell(`<div id="diag"><div class="spinner"></div></div>`);
+    api("/api/diagnostics?seen=1").then(dg => {
+      if (my !== renderToken) return;
+      const has = dg.crash || dg.error;
+      $("#diag").innerHTML = `<div class="s-status ${dg.crash ? "bad" : "good"}"><b>${dg.crash ? "Couch crashed recently" : has ? "No crashes" : "All good"}</b>
+          <span>${dg.crash ? "A report about it is below." : has ? "Here's the last error Couch recovered from." : "No crashes recorded. The report still shows what Couch was doing."}</span></div>
+        <div class="grp">
+          <a class="cell" href="/api/report.txt?t=${encodeURIComponent(TOKEN || "")}" target="_blank"><span class="lbl" style="color:var(--blue)">Open report as text</span><span class="chev">↗</span></a>
+          ${has ? `<button class="cell" id="clearDiag"><span class="lbl" style="color:var(--red)">Clear reports</span></button>` : ""}
+        </div>
+        ${sNote("Open it, then use Safari's Share button to send it. Or tap the box below and copy everything.")}
+        <div class="wrap"><textarea readonly class="s-log" onfocus="this.select()">${esc(dg.report || "")}</textarea></div>`;
+      const cd = $("#clearDiag"); if (cd) cd.onclick = async () => { try { await api("/api/diagnostics", {}); toast("Cleared"); renderSettings(); } catch (e) { toast(e.message); } };
+    }).catch(e => { $("#diag").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+    return;
+  }
+
+  if (page === "account") {
+    const exp = a.expires ? new Date(a.expires * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : null;
+    shell(`<div class="grp">
+        ${sInfo("Username", state.username)}
+        ${sInfo("Server", (state.server || "").replace(/^https?:\/\//, ""))}
+        ${a.status ? sInfo("Status", a.status) : ""}
+        ${exp ? sInfo("Expires", exp) : ""}
+        ${a.maxConnections ? sInfo("Screens at a time", a.maxConnections) : ""}
+      </div>
+      <div class="grp">${sAction("changeLogin", "Change IPTV login")}</div>
+      ${sNote("Changing the login downloads the new library on the TV. Your watch history and lists stay.")}`);
+    $("#changeLogin").onclick = () => renderSetup(true);
+    return;
+  }
 }
 
 function drawHomeRows(r) {
   const box = $("#homeRows"); if (!box) return;
   const rows = r.rows || [];
-  box.innerHTML = rows.map((g, i) => `<div class="item"><div class="grow" style="${g.shown ? "" : "opacity:.45"}">${esc(g.label)}</div>
-      <button class="ib" data-hm="${esc(g.id)}:-1" ${i === 0 ? "disabled" : ""}>▲</button><button class="ib" data-hm="${esc(g.id)}:1" ${i === rows.length - 1 ? "disabled" : ""}>▼</button>
+  box.innerHTML = rows.map((g, i) => `<div class="cell"><span class="lbl" style="${g.shown ? "" : "opacity:.4"}">${esc(g.label)}</span>
+      <button class="ib" data-hm="${esc(g.id)}:-1" ${i === 0 ? "disabled" : ""} aria-label="Move up">▲</button><button class="ib" data-hm="${esc(g.id)}:1" ${i === rows.length - 1 ? "disabled" : ""} aria-label="Move down">▼</button>
       <button data-hs="${esc(g.id)}" aria-label="Show" style="flex:0 0 auto;margin-left:4px"><span class="toggle ${g.shown ? "on" : ""}" style="display:block"></span></button></div>`).join("") +
-    (r.custom ? `<button class="item" id="homeReset"><div class="grow muted">Back to the usual order, everything shown</div></button>` : "");
+    (r.custom ? `<button class="cell" id="homeReset"><span class="lbl" style="color:var(--blue)">Back to the usual order</span></button>` : "");
   const send = async body => { try { drawHomeRows(await api("/api/home/layout", body)); } catch (e) { toast(e.message); } };
   $$("[data-hm]", box).forEach(b => b.onclick = () => { const [id, d] = b.dataset.hm.split(":"); send({ id, move: Number(d) }); });
   $$("[data-hs]", box).forEach(b => b.onclick = () => { const on = $(".toggle", b).classList.contains("on"); send({ id: b.dataset.hs, show: !on }); });
@@ -811,19 +1023,21 @@ function drawHomeRows(r) {
 function drawProfiles(p) {
   const box = $("#profiles"); if (!box) return;
   const list = p.list || [];
-  let html = `<button class="item" id="profOn"><div class="grow"><div>Use profiles</div><div class="sub">${p.enabled
-    ? "Each person has their own Continue Watching, watched marks, lists and favorite channels. The TV asks who's watching when it opens."
-    : "Off. Switch on so each person in the house gets their own Continue Watching and lists."}</div></div><span class="toggle ${p.enabled ? "on" : ""}"></span></button>`;
-  if (p.enabled) {
-    html += list.map(x => `<div class="item"><div class="grow"><div>${x.id === p.current ? "✓ " : ""}${esc(x.name)}</div><div class="sub">${x.id === p.current ? "Watching now" : ""}</div></div>
-      ${x.id === p.current ? "" : `<button class="btn small" data-pa="switch:${esc(x.id)}">Switch</button>`}
-      <button class="btn small" data-pa="rename:${esc(x.id)}">Rename</button>
-      ${x.id === p.current ? "" : `<button class="btn small" data-pa="remove:${esc(x.id)}" style="color:var(--red)">Remove</button>`}</div>`).join("");
-    html += `<div class="item"><input id="newProf" placeholder="New profile name" style="flex:1"><button class="btn small" id="addProf">Add</button></div>`;
-  }
-  box.innerHTML = html;
+  const colors = ["#5b8def", "#e5845b", "#5bbf8a", "#b57be0", "#e0b04f", "#4fb8c9", "#e06a8c"];
+  const col = name => { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) | 0; return colors[Math.abs(h) % colors.length]; };
+  box.innerHTML = sToggle("__prof", p.enabled, "Use profiles") +
+    (p.enabled ? list.map(x => `<div class="cell"><span class="pav" style="background:${col(x.name)}">${esc(x.name.slice(0, 1).toUpperCase())}</span>
+        <span class="lbl">${esc(x.name)}${x.id === p.current ? `<span class="sub2">Watching now</span>` : ""}</span>
+        ${x.id === p.current ? "" : `<button class="btn small" data-pa="switch:${esc(x.id)}">Switch</button>`}
+        <button class="ib" data-pa="rename:${esc(x.id)}" aria-label="Rename">✎</button>
+        ${x.id === p.current ? "" : `<button class="ib" data-pa="remove:${esc(x.id)}" aria-label="Remove" style="color:var(--red)">✕</button>`}</div>`).join("") +
+      `<div class="cell incell"><input id="newProf" placeholder="New profile name"><button class="btn small" id="addProf">Add</button></div>` : "");
+  const more = $("#profilesMore");
+  if (more) more.innerHTML = sNote(p.enabled
+    ? "Each person has their own Continue Watching, watched marks, lists and favorite channels. The TV asks who's watching when it opens; switch from the phone's Home too."
+    : "Off. Switch on so each person in the house gets their own Continue Watching, watched marks and lists. The library, keys and settings stay shared.");
   const send = async (body, msg) => { try { const r = await api("/api/profiles", body); if (msg) toast(msg); drawProfiles(r.profiles); } catch (e) { toast(e.message); } };
-  $("#profOn").onclick = () => send({ action: p.enabled ? "disable" : "enable" });
+  $("[data-toggle='__prof']", box).onclick = () => send({ action: p.enabled ? "disable" : "enable" });
   const add = $("#addProf");
   if (add) add.onclick = () => { const n = $("#newProf").value.trim(); if (n) send({ action: "add", name: n }, "Added " + n); };
   $$("[data-pa]", box).forEach(b => b.onclick = () => {

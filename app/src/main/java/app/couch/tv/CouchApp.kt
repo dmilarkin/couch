@@ -25,13 +25,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import java.util.concurrent.Executors
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import app.couch.tv.data.ArtService
 import app.couch.tv.data.Shows
 import app.couch.tv.data.Profiles
 import app.couch.tv.data.Backup
-import kotlinx.coroutines.delay
 
 class CouchApp : Application(), ImageLoaderFactory {
 
@@ -73,6 +76,44 @@ class CouchApp : Application(), ImageLoaderFactory {
 
     @Volatile
     var inForeground = false
+
+    /** When a remote button was last pressed (uptime ms). Background work steps aside while you browse. */
+    @Volatile
+    var lastInputAt = 0L
+
+    /**
+     * Low-priority threads for library refreshes and artwork, so they never compete with the
+     * screen for the TV's processor.
+     */
+    val background: CoroutineDispatcher = Executors.newFixedThreadPool(2) { r ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "couch-background").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
+    /**
+     * Waits while someone is pressing buttons (up to a few seconds at a time), so a library
+     * refresh pauses between batches instead of making browsing stutter.
+     */
+    suspend fun yieldToBrowsing(maxWaitMs: Long = 4_000) {
+        var waited = 0L
+        while (inForeground && android.os.SystemClock.uptimeMillis() - lastInputAt < 1_500 && waited < maxWaitMs) {
+            delay(250)
+            waited += 250
+        }
+    }
+
+    private var refreshSoon: kotlinx.coroutines.Job? = null
+
+    /** Refreshes an old library a little after Couch comes on screen, not while you're finding your way in. */
+    fun refreshLibrarySoon() {
+        if (refreshSoon?.isActive == true) return
+        refreshSoon = scope.launch {
+            delay(45_000)
+            refreshLibraryIfDue()
+        }
+    }
 
     companion object {
         /** For the few places (poster cards) that need the app but aren't handed it. */
@@ -116,7 +157,7 @@ class CouchApp : Application(), ImageLoaderFactory {
 
         // A new version of the title parser re-reads the library once, so new merging rules apply.
         val outdated = prefs.catalogVersion < CatalogSync.CATALOG_VERSION
-        if (prefs.config.value.isConfigured && outdated) sync.start() else refreshLibraryIfDue()
+        if (prefs.config.value.isConfigured && outdated) sync.start() else refreshLibrarySoon()
         // After each library update, look for new episodes of the series you watch.
         scope.launch {
             var last = sync.state.value.finishedAt

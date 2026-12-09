@@ -48,7 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -143,10 +144,17 @@ fun PosterCard(
     val shown = artImage(item, image, wide)
     val watchedSet by CouchApp.instance.repo.watched.collectAsState()
     val watched = item != null && item.kind != "live" && item.groupKey in watchedSet
+    // Hold OK on any movie or series: Plan to Watch, My List and Mark watched, without opening it.
+    val nav = LocalNav.current
+    val hold = onLongClick ?: if (nav != null && item != null && (item.kind == "movie" || item.kind == "series")) {
+        { nav.titleMenu = item }
+    } else {
+        null
+    }
     Column(Modifier.width(width)) {
         Surface(
             onClick = onClick,
-            onLongClick = onLongClick,
+            onLongClick = hold,
             modifier = modifier
                 .fillMaxWidth()
                 .aspectRatio(if (wide) 16f / 9f else 2f / 3f)
@@ -333,26 +341,45 @@ fun TabPill(label: String, selected: Boolean, modifier: Modifier = Modifier, onC
 
 @Composable
 fun TopBar(nav: Nav, sync: CatalogSync.State, phoneQr: String? = null, updateReady: Boolean = false) {
-    val showQr = phoneQr != null && nav.tab != Tab.Settings
+    val showQr = phoneQr != null && !(nav.tab == Tab.Settings && nav.bigQrShown)
     Box(Modifier.fillMaxWidth()) {
     Row(
         Modifier.fillMaxWidth().height(TopBarHeight).padding(start = ScreenPad, end = if (showQr) ScreenPad + QrReserve else ScreenPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Couch", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(end = 22.dp))
-        Row(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Moving up into the tabs lands on the tab you're on.
+        val current = remember { FocusRequester() }
+        Row(
+            Modifier.focusProperties { enter = { current } }.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Tab.entries.forEach { t ->
                 // A dot on Settings when a new version of Couch is ready to install.
-                TabPill(if (t == Tab.Settings && updateReady) "${t.label} •" else t.label, selected = nav.tab == t) { nav.tab = t }
+                TabPill(
+                    if (t == Tab.Settings && updateReady) "${t.label} •" else t.label,
+                    selected = nav.tab == t,
+                    modifier = if (nav.tab == t) Modifier.focusRequester(current) else Modifier,
+                ) { nav.tab = t }
             }
         }
         Spacer(Modifier.weight(1f))
-        if (sync.running) SyncBadge(sync)
+        // Without the corner QR code there's room for the library progress in the bar itself.
+        if (sync.running && !showQr) SyncBadge(sync)
     }
     // Always-on QR code so a phone can jump to the remote. Settings already shows a big one.
+    // The library progress sits under it, where the tabs can't squeeze it.
     if (showQr) {
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = ScreenPad)) {
-            QrImage(phoneQr, CornerQrSize, pad = 5.dp, corner = 8.dp)
+        Column(
+            Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = ScreenPad),
+            horizontalAlignment = Alignment.End,
+        ) {
+            QrImage(phoneQr, CornerQrSize, pad = 4.dp, corner = 8.dp)
+            if (sync.running) {
+                Spacer(Modifier.height(5.dp))
+                Text("Library ${sync.percent}%", fontSize = 11.sp, color = Muted, maxLines = 1, softWrap = false)
+                ProgressLine(sync.fraction, Modifier.padding(top = 3.dp).width(CornerQrSize))
+            }
         }
     }
     }
@@ -861,13 +888,16 @@ fun FullTextDialog(title: String, text: String, onDismiss: () -> Unit) {
 private fun artImage(item: Item?, fallback: String?, wide: Boolean): String? {
     if (item == null || (item.kind != "movie" && item.kind != "series")) return fallback
     val art = CouchApp.instance.art
-    var url by remember(item.groupKey, wide) { mutableStateOf(art.peek(item)?.let { if (wide) it.backdrop else it.poster }) }
+    // Wide cards are a few hundred pixels across: TMDB's 780-wide backdrop is plenty, and much
+    // lighter to download and decode than the full-screen 1280 one.
+    fun small(a: ArtService.Art) = if (wide) a.backdrop?.replace("/w1280/", "/w780/") else a.poster
+    var url by remember(item.groupKey, wide) { mutableStateOf(art.peek(item)?.let(::small)) }
     val needed = url == null && (wide || !ArtService.isTmdb(fallback))
     if (needed) {
         LaunchedEffect(item.groupKey, wide) {
             delay(350)
             val a = art.get(item) ?: return@LaunchedEffect
-            url = if (wide) a.backdrop else a.poster
+            url = small(a)
         }
     }
     return url ?: fallback

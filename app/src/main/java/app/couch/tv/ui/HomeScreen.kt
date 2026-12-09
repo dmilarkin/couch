@@ -86,12 +86,17 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
     var focused by remember { mutableStateOf<Card?>(null) }
     var peek by remember { mutableStateOf<Peek?>(null) }
     var heroArt by remember { mutableStateOf<ArtService.Art?>(null) }
+    // The big picture behind Home follows focus only once it rests on a title, so sweeping along
+    // a row doesn't load (and fade) a full-screen image for every poster passed on the way.
+    var backdrop by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(focused?.id) {
         val c = focused ?: return@LaunchedEffect
         peek = null
+        delay(220)
         val item = c.item ?: app.db.items().get(c.id)
         heroArt = item?.let { app.art.peek(it) }
-        delay(400)
+        backdrop = heroArt?.backdrop ?: c.item?.backdrop ?: c.image?.takeIf { c.wide } ?: backdrop
+        delay(250)
         peek = try {
             app.repo.peek(c)
         } catch (e: Exception) {
@@ -105,6 +110,7 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
                 heroArt
             }
         }
+        backdrop = heroArt?.backdrop ?: peek?.backdrop ?: backdrop
     }
 
     val restore = remember { FocusRequester() }
@@ -118,7 +124,7 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
 
     Box(Modifier.fillMaxSize()) {
         val card = focused
-        Backdrop(url = heroArt?.backdrop ?: peek?.backdrop ?: card?.item?.backdrop ?: card?.let { c -> c.image?.takeIf { c.wide } })
+        Backdrop(url = backdrop)
 
         val list = rows
         when {
@@ -167,8 +173,14 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
                                 }
                             },
                             onLongClick = { c ->
-                                // Hold OK on Continue Watching for options (details, remove).
-                                if (c.resume != null) menuFor = c
+                                // Hold OK on Continue Watching for options (details, remove); on
+                                // any other title for Plan to Watch, My List and Mark watched.
+                                val it = c.item
+                                if (c.resume != null) {
+                                    menuFor = c
+                                } else if (it != null && (it.kind == "movie" || it.kind == "series")) {
+                                    nav.titleMenu = it
+                                }
                             },
                         )
                     }
