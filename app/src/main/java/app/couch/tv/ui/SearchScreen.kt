@@ -1,5 +1,12 @@
 package app.couch.tv.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,6 +52,12 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
+    var recent by remember { mutableStateOf(app.prefs.recentSearches) }
+    // Opening something from the results remembers the search.
+    fun open(id: String) {
+        app.prefs.addRecentSearch(query)
+        nav.open(id)
+    }
 
     LaunchedEffect(query) {
         nav.lastQuery = query
@@ -133,6 +146,14 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
                 state = nav.list("search-trending"),
                 contentPadding = PaddingValues(bottom = 40.dp),
             ) {
+                if (recent.isNotEmpty()) {
+                    item(key = "recent") {
+                        RecentSearches(recent, onPick = { query = it }, onClear = {
+                            app.prefs.clearRecentSearches()
+                            recent = emptyList()
+                        })
+                    }
+                }
                 items(trending, key = { it.key }) { row ->
                     ContentRow(
                         row = row,
@@ -144,14 +165,28 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
                     )
                 }
             }
-            query.isBlank() -> MessageBox("Find anything", "Search by title. Results come from your whole library, minus anything you've hidden.")
-            r == null -> Centered { Spinner() }
+            query.isBlank() -> Column {
+                if (recent.isNotEmpty()) {
+                    Spacer(Modifier.height(18.dp))
+                    RecentSearches(recent, onPick = { query = it }, onClear = {
+                        app.prefs.clearRecentSearches()
+                        recent = emptyList()
+                    })
+                }
+                MessageBox("Find anything", "Search by title, even with a typo. Results come from your whole library, minus anything you've hidden.")
+            }
+            r == null -> SkeletonRows(2, top = 18.dp)
             r.isEmpty && people.isEmpty() -> MessageBox("No matches for \"$query\"", peopleNote)
             else -> LazyColumn(Modifier.fillMaxWidth().padding(top = 18.dp), state = nav.list("search"), contentPadding = PaddingValues(bottom = 40.dp)) {
                 val titles = listOf(
                     DataRow("s-movies", "Movies", r.movies.map { app.repo.cardOf(it) }),
                     DataRow("s-series", "Series", r.series.map { app.repo.cardOf(it) }),
                     DataRow("s-live", "Channels", r.live.map { app.repo.cardOf(it) }),
+                    DataRow(
+                        "s-close",
+                        if (r.movies.isEmpty() && r.series.isEmpty()) "Did you mean…" else "Close matches",
+                        r.close.map { app.repo.cardOf(it) },
+                    ),
                 ).filter { it.cards.isNotEmpty() }
                 // A name search ("tom hanks") puts the person first; otherwise titles come first.
                 val q = TitleParser.normalize(query)
@@ -171,14 +206,44 @@ fun SearchScreen(app: CouchApp, nav: Nav) {
                         onFocus = { c -> nav.focusMemory["search"] = "${row.key}|${c.id}" },
                         onClick = { c ->
                             if (c.id.startsWith("live:")) {
+                                app.prefs.addRecentSearch(query)
                                 scope.launchSafe { app.repo.livePlay(c.id)?.let { nav.play(it) } }
                             } else {
-                                nav.open(c.id)
+                                open(c.id)
                             }
                         },
                     )
                 }
             }
         }
+    }
+}
+
+/** Your last few searches, one press to run again. */
+@Composable
+private fun RecentSearches(list: List<String>, onPick: (String) -> Unit, onClear: () -> Unit) {
+    Column(Modifier.padding(start = ScreenPad, end = ScreenPad, bottom = 18.dp)) {
+        Text("Recent searches", fontSize = 15.sp, color = Muted, modifier = Modifier.padding(bottom = 10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            list.take(6).forEach { q -> Chip(q) { onPick(q) } }
+            Chip("Clear", faint = true, onClick = onClear)
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, faint: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(20.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.White.copy(alpha = if (faint) 0.04f else 0.09f),
+            contentColor = if (faint) Muted else Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+    ) {
+        Text(text, fontSize = 15.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
 }

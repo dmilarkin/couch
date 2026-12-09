@@ -108,6 +108,7 @@ object CrashLog {
         append(memoryLine(ctx)).append("\n\n")
         append("=== Last crash ===\n").append(crash() ?: "None recorded").append("\n\n")
         append("=== Last error Couch recovered from ===\n").append(lastError() ?: "None").append("\n\n")
+        append("=== Smoothness while browsing (since Couch opened) ===\n").append(Smoothness.report()).append("\n")
         append("=== What Couch did recently ===\n").append(currentTrail().ifBlank { "(nothing yet)" }).append("\n")
     }
 

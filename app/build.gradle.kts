@@ -32,7 +32,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrinks and optimizes the app. Compose in particular runs much smoother this way,
+            // and the download for in-app updates gets smaller. Names are kept (see the rules file)
+            // so problem reports stay readable.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("couch")
         }
         debug {
@@ -53,6 +57,11 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = false
+    }
+
+    testOptions {
+        // The checks in src/test run on GitHub before each build; none of them need the TV.
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -109,4 +118,6 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("com.google.zxing:core:3.5.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

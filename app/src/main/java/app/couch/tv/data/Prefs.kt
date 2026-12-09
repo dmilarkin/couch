@@ -236,6 +236,21 @@ class Prefs(ctx: Context) {
         sp.edit().putString("cwDismissed", dismissed.toString()).putStringSet("newEpisodes", HashSet(fresh)).commit()
     }
 
+    /** The last few searches you opened something from, newest first. */
+    val recentSearches: List<String>
+        get() = (sp.getString("recentSearches", null) ?: "").split('\n').filter { it.isNotBlank() }
+
+    fun addRecentSearch(q: String) {
+        val t = q.trim().take(60)
+        if (t.length < 2) return
+        val list = (listOf(t) + recentSearches.filter { !it.equals(t, ignoreCase = true) }).take(8)
+        sp.edit().putString("recentSearches", list.joinToString("\n")).apply()
+    }
+
+    fun clearRecentSearches() {
+        sp.edit().remove("recentSearches").apply()
+    }
+
     var lastSync: Long
         get() = sp.getLong("lastSync", 0L)
         set(v) {

@@ -267,9 +267,9 @@ private fun ListRow(text: String, selected: Boolean, modifier: Modifier = Modifi
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+            containerColor = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
             contentColor = if (selected) Color.White else Muted,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
@@ -281,7 +281,7 @@ private fun ListRow(text: String, selected: Boolean, modifier: Modifier = Modifi
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         )
     }
 }
@@ -292,9 +292,9 @@ private fun ChannelRow(ch: Item, modifier: Modifier = Modifier, onFocus: () -> U
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.04f),
+            containerColor = Color.White.copy(alpha = 0.05f),
             contentColor = Color.White,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,

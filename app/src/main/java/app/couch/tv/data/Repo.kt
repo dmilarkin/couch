@@ -115,7 +115,36 @@ class Repo(private val app: CouchApp) {
                 "$group ORDER BY CASE WHEN search LIKE ? THEN 0 ELSE 1 END, rating DESC, added DESC LIMIT $limit"
             return items.query(SimpleSQLiteQuery(sql, args.toTypedArray()))
         }
-        SearchResult(findKind("movie"), findKind("series"), findKind("live"))
+        val movies = findKind("movie")
+        val series = findKind("series")
+        // Little or nothing found: look for close matches, allowing a typo or two per word.
+        val close = if (movies.size + series.size < 3 && norm.length >= 5) {
+            val seen = (movies + series).map { it.id }.toSet()
+            closeMatches(toks).filter { it.id !in seen }
+        } else {
+            emptyList()
+        }
+        SearchResult(movies, series, findKind("live"), close)
+    }
+
+    private class FuzzyEntry(val id: String, val words: List<String>, val rating: Double)
+
+    private var fuzzyIndex: Pair<Long, List<FuzzyEntry>>? = null
+
+    private suspend fun closeMatches(query: List<String>, limit: Int = 20): List<Item> {
+        val stamp = app.prefs.lastSync
+        val index = fuzzyIndex?.takeIf { it.first == stamp }?.second
+            ?: items.searchKeys().map { FuzzyEntry(it.id, it.search.split(' ').filter { w -> w.isNotBlank() }, it.rating) }
+                .also { fuzzyIndex = stamp to it }
+        val best = index.asSequence()
+            .mapNotNull { e -> TextTools.fuzzyScore(query, e.words).takeIf { it > 0 }?.let { e to it } }
+            .sortedWith(compareByDescending<Pair<FuzzyEntry, Int>> { it.second }.thenByDescending { it.first.rating })
+            .take(limit)
+            .map { it.first.id }
+            .toList()
+        if (best.isEmpty()) return emptyList()
+        val byId = items.getAll(best).associateBy { it.id }
+        return best.mapNotNull { byId[it] }
     }
 
     // ------------------------------------------------------------------ home

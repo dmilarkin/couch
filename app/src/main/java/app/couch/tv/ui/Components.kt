@@ -1,5 +1,10 @@
 package app.couch.tv.ui
 
+import androidx.tv.material3.Glow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -165,8 +170,10 @@ fun PosterCard(
             shape = ClickableSurfaceDefaults.shape(shape = shape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
             border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(border = BorderStroke(3.dp, Color.White), shape = shape),
+                focusedBorder = Border(border = BorderStroke(2.dp, Color.White.copy(alpha = 0.95f)), shape = shape),
             ),
+            // A soft light around the selected poster, like Apple TV.
+            glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow(elevationColor = Color.White.copy(alpha = 0.28f), elevation = 14.dp)),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = CardBg,
                 contentColor = Color.White,
@@ -254,6 +261,8 @@ fun ContentRow(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = ScreenPad, bottom = 10.dp),
         )
+        // The row glides under a selected poster that stays near the left edge, like Apple TV.
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberGlideSpec()) {
         LazyRow(
             state = state,
             contentPadding = PaddingValues(horizontal = ScreenPad),
@@ -275,6 +284,72 @@ fun ContentRow(
                     onLongClick = onLongClick?.let { f -> { f(c) } },
                     onClick = { onClick(c) },
                 )
+            }
+        }
+        }
+    }
+}
+
+/**
+ * Scrolling for poster rows: moving along a row keeps the selected poster where the first one
+ * sits and slides the row under it, instead of letting focus walk to the edge and jump.
+ */
+@Composable
+fun rememberGlideSpec(): BringIntoViewSpec {
+    val lead = with(LocalDensity.current) { ScreenPad.toPx() }
+    return remember(lead) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                // A poster wider than the space after the margin just lines up with the start.
+                val target = if (size > containerSize - lead) 0f else lead
+                return offset - target
+            }
+        }
+    }
+}
+
+/** Soft pulsing shapes where rows of posters are about to appear. */
+@Composable
+fun SkeletonRows(rows: Int = 3, top: Dp = 0.dp) {
+    val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(
+        initialValue = 0.05f,
+        targetValue = 0.11f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val c = Color.White.copy(alpha = pulse)
+    Column(Modifier.fillMaxSize().padding(top = top), verticalArrangement = Arrangement.spacedBy(26.dp)) {
+        repeat(rows) { r ->
+            Column {
+                Box(Modifier.padding(start = ScreenPad, bottom = 12.dp).size(width = if (r == 0) 190.dp else 150.dp, height = 16.dp).background(c, RoundedCornerShape(6.dp)))
+                Row(Modifier.padding(start = ScreenPad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(if (r == 0) 4 else 7) {
+                        Box(
+                            Modifier
+                                .size(width = if (r == 0) 216.dp else 116.dp, height = if (r == 0) 122.dp else 174.dp)
+                                .background(c, RoundedCornerShape(12.dp)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A grid of pulsing poster shapes, for Movies and Series while they load. */
+@Composable
+fun SkeletonGrid(top: Dp = 0.dp) {
+    val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(
+        initialValue = 0.05f,
+        targetValue = 0.11f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val c = Color.White.copy(alpha = pulse)
+    Column(Modifier.fillMaxSize().padding(top = top), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        repeat(3) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                repeat(7) { Box(Modifier.size(width = 118.dp, height = 177.dp).background(c, RoundedCornerShape(12.dp))) }
             }
         }
     }
@@ -309,6 +384,7 @@ fun ActionButton(
             focusedContentColor = Color.Black,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow(elevationColor = Color.White.copy(alpha = 0.22f), elevation = 10.dp)),
     ) {
         Box(
             Modifier.fillMaxHeight().padding(horizontal = if (small) 16.dp else 22.dp),
@@ -482,14 +558,18 @@ fun <T> SidePanel(
         ) {
             Column(
                 Modifier
+                    .padding(18.dp)
                     .fillMaxHeight()
-                    .width(420.dp)
-                    .background(PanelBg)
-                    .padding(horizontal = 26.dp, vertical = 30.dp),
+                    .width(440.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF22222B), PanelBg)))
+                    .padding(horizontal = 22.dp, vertical = 28.dp),
             ) {
-                Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                if (message != null) Text(message, color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
-                Spacer(Modifier.height(14.dp))
+                Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp))
+                if (message != null) {
+                    Text(message, color = Muted, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 8.dp, start = 6.dp, end = 6.dp))
+                }
+                Spacer(Modifier.height(18.dp))
                 val startIndex = options.indexOfFirst { isSelected(it.value) }.coerceAtLeast(0)
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
                 val fr = remember { FocusRequester() }
@@ -523,23 +603,30 @@ fun OptionRow(label: String, detail: String?, checked: Boolean, modifier: Modifi
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = Color.White.copy(alpha = if (checked) 0.10f else 0.04f),
             contentColor = Color.White,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(label, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(label, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (detail != null) {
                     Text(detail, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = LocalContentColor.current.copy(alpha = 0.6f))
                 }
             }
-            if (checked) Text("✓", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
+            if (checked) {
+                Box(
+                    Modifier.padding(start = 10.dp).size(24.dp).background(Accent, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("✓", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                }
+            }
         }
     }
 }
@@ -576,12 +663,12 @@ private fun Switch(on: Boolean) {
     Box(
         Modifier
             .padding(start = 12.dp)
-            .size(width = 40.dp, height = 22.dp)
+            .size(width = 46.dp, height = 28.dp)
             .clip(RoundedCornerShape(50))
-            .background(if (on) Color(0xFF34C759) else Color(0xFF55555E)),
+            .background(if (on) Color(0xFF30D158) else Color(0xFF636366).copy(alpha = 0.6f)),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Box(Modifier.padding(3.dp).size(16.dp).clip(RoundedCornerShape(50)).background(Color.White))
+        Box(Modifier.padding(3.dp).size(22.dp).clip(RoundedCornerShape(50)).background(Color.White))
     }
 }
 

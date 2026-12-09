@@ -89,8 +89,14 @@ data class SeriesDetails(
     val versions: List<Item> = emptyList(),
 )
 
-data class SearchResult(val movies: List<Item>, val series: List<Item>, val live: List<Item>) {
-    val isEmpty: Boolean get() = movies.isEmpty() && series.isEmpty() && live.isEmpty()
+data class SearchResult(
+    val movies: List<Item>,
+    val series: List<Item>,
+    val live: List<Item>,
+    /** Titles that match despite typos, when the exact search finds little. */
+    val close: List<Item> = emptyList(),
+) {
+    val isEmpty: Boolean get() = movies.isEmpty() && series.isEmpty() && live.isEmpty() && close.isEmpty()
 }
 
 data class Peek(val backdrop: String?, val plot: String?, val genre: String?, val rating: Double, val runtimeMin: Int)

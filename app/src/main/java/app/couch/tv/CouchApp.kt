@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import app.couch.tv.data.ArtService
 import app.couch.tv.data.Shows
 import app.couch.tv.data.Profiles
+import app.couch.tv.data.Provider
 import app.couch.tv.data.Backup
 
 class CouchApp : Application(), ImageLoaderFactory {
@@ -62,6 +63,8 @@ class CouchApp : Application(), ImageLoaderFactory {
     lateinit var backup: Backup
         private set
     lateinit var profiles: Profiles
+    lateinit var provider: Provider
+        private set
 
     /** When Couch last went to the background, for "Who's watching?". */
     var lastStopAt = 0L
@@ -151,6 +154,7 @@ class CouchApp : Application(), ImageLoaderFactory {
         shows = Shows(this)
         backup = Backup(this)
         profiles = Profiles(this)
+        provider = Provider(this)
         startServer()
         AutoStart.sync(this)
         scope.launch { repo.refreshWatched() }

@@ -69,6 +69,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -542,7 +543,8 @@ fun PlayerScreen(app: CouchApp, nav: Nav, initial: PlayRequest) {
                 }
                 val decoderProblem = e.errorCode / 1000 == 4
                 if (!decoderProblem && reconnectLive()) return
-                error = friendlyError(e)
+                error = friendlyError(e, app.prefs.account?.maxConnections)
+                if (e.errorCode / 1000 == 2) app.provider.check(force = true)
             }
         }
         player.addListener(listener)
@@ -1483,24 +1485,42 @@ internal fun buildPlayer(ctx: Context, app: CouchApp, live: Boolean): ExoPlayer 
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun friendlyError(e: PlaybackException): String {
-    val why = when (e.errorCode) {
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-            "The provider refused the stream. You may be at your connection limit, or the provider blocks this player (try another Player identity in Settings)."
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        -> "Couldn't connect to the stream. Check the TV's internet connection."
-        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-        -> "This TV can't decode this video or audio format. Try another version."
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-        -> "The stream is damaged or in an unsupported format."
-        else -> "Playback failed."
+private fun friendlyError(e: PlaybackException, screens: Int?): String {
+    // The provider's HTTP answer says most about why a stream was refused.
+    var c: Throwable? = e.cause
+    var http = 0
+    while (c != null && http == 0) {
+        if (c is HttpDataSource.InvalidResponseCodeException) http = c.responseCode
+        c = c.cause
     }
-    return "$why\n(${e.errorCodeName})"
+    val limit = screens?.let { if (it == 1) " (your plan allows one at a time)" else " (your plan allows $it at a time)" } ?: ""
+    val why = when {
+        http == 401 || http == 403 || http == 458 || http == 509 ->
+            "Your provider refused this stream. Usually that means too many screens are watching at once$limit, " +
+                "or the subscription has ended. If neither, try another Player identity in Settings > Playback."
+        http == 404 || http == 410 ->
+            "This title isn't on your provider's server anymore. Try another version, or refresh the library."
+        http >= 500 ->
+            "Your provider's server is having trouble (error $http). Try again in a few minutes."
+        e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            "Your provider refused the stream. You may be at your connection limit, or the provider blocks this player (try another Player identity in Settings)."
+        e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            "Your provider isn't answering. Their server may be busy or down; try again shortly."
+        e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+            "Can't reach your provider. Check the TV's internet connection; if that's fine, the provider may be down."
+        else -> when (e.errorCode) {
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            -> "This TV can't decode this video or audio format. Try another version."
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            -> "The stream is damaged or in an unsupported format."
+            else -> "Playback failed."
+        }
+    }
+    return "$why\n(${e.errorCodeName}${if (http > 0) ", HTTP $http" else ""})"
 }
 
 private fun speedLabel(s: Float): String =

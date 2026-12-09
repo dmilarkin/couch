@@ -53,6 +53,9 @@ data class Item(
 
 data class CatCount(val categoryId: String, val n: Int)
 data class ItemKey(val id: String, val search: String, val year: Int)
+
+/** What typo-tolerant search looks through. */
+data class SearchKey(val id: String, val search: String, val rating: Double)
 data class MatchKey(val id: String, val search: String, val year: Int, val tmdbId: String?, val groupKey: String)
 data class LangCount(val lang: String?, val n: Int)
 
@@ -115,6 +118,9 @@ interface ItemDao {
 
     @Query("SELECT * FROM items WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<Item>
+
+    @Query("SELECT id, search, rating FROM items WHERE hidden = 0 AND kind IN ('movie', 'series') GROUP BY groupKey")
+    suspend fun searchKeys(): List<SearchKey>
 
     @Query("SELECT * FROM items WHERE kind = :kind AND groupKey = :groupKey AND hidden = 0")
     suspend fun versions(kind: String, groupKey: String): List<Item>

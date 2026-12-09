@@ -190,6 +190,11 @@
   .s-status.good b { color: var(--green); }
   .s-status.bad b { color: var(--red); }
   .s-log { font: 11px/1.35 ui-monospace, Menlo, monospace; min-height: 180px; margin-top: 10px; }
+  .sk { flex: none; border-radius: 10px; background: linear-gradient(100deg, var(--card) 30%, #2a2a2e 50%, var(--card) 70%); background-size: 300% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+  .sk-t { width: 150px; height: 16px; margin: 22px 16px 12px; border-radius: 6px; }
+  .sk-p { width: 112px; aspect-ratio: 2/3; }
+  .sk-w { width: 220px; aspect-ratio: 16/9; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
   .pav { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; flex: none; }
 </style>
 </head>
@@ -294,6 +299,7 @@ app.addEventListener("click", e => {
   if (!c) return;
   if (c.dataset.resume) return play({ id: c.dataset.id, episodeId: c.dataset.ep || null });
   if (c.dataset.id.startsWith("surprise:")) return surprise(c.dataset.id.slice(9));
+  if (tab === "search" && searchQ.trim().length >= 2) api("/api/recent", { q: searchQ }).catch(() => {});
   openItem(c.dataset.id);
 });
 
@@ -350,9 +356,14 @@ function syncLine(s) {
   return `${s.percent || 0}% · ${esc(s.detail || s.stage || "Starting")}<div class="prog"><i style="width:${Math.max(2, s.percent || 0)}%"></i></div>
     <span>${s.movies.toLocaleString()} movies · ${s.series.toLocaleString()} series · ${s.live.toLocaleString()} channels</span>`;
 }
+// Shimmering shapes where rows are about to appear.
+function skeletonRows() {
+  const row = (wide, n) => `<div class="sk sk-t"></div><div class="hscroll">${Array.from({ length: n }, () => `<div class="sk ${wide ? "sk-w" : "sk-p"}"></div>`).join("")}</div>`;
+  return row(true, 3) + row(false, 5) + row(false, 5);
+}
 async function renderHome() {
   const my = renderToken;
-  view(`<h1>Couch</h1><div id="who"></div><div id="banner"></div><div id="rows"><div class="spinner"></div></div>`);
+  view(`<h1>Couch</h1><div id="who"></div><div id="banner"></div><div id="rows">${skeletonRows()}</div>`);
   try {
     state = await api("/api/state");
     if (my !== renderToken) return;
@@ -366,7 +377,10 @@ async function renderHome() {
         try { await api("/api/profiles", { action: "switch", id: b.dataset.prof }); render(); } catch (e) { toast(e.message); }
       });
     }
-    if (state.sync.running) {
+    const pv = state.provider || {};
+    if (pv.problem || pv.expiry) {
+      $("#banner").innerHTML = `<div class="banner" style="border-left:3px solid ${pv.problem ? "var(--red)" : "#ff9f0a"}"><b>${pv.problem ? "Problem with your IPTV provider" : "Subscription ending soon"}</b><span class="small muted">${esc(pv.problem || pv.expiry)}</span></div>`;
+    } else if (state.sync.running) {
       $("#banner").innerHTML = `<div class="banner"><b>Your TV is updating the library</b><span class="small muted">${syncLine(state.sync)}</span></div>`;
       pollTimer = setInterval(async () => {
         try { state = await api("/api/state"); } catch (e) { return; }
@@ -376,7 +390,7 @@ async function renderHome() {
     } else if (state.crashUnseen) {
       $("#banner").innerHTML = `<button class="banner" style="display:block;width:calc(100% - 32px);text-align:left" id="seeCrash">
         <b>Couch closed unexpectedly on the TV</b><span class="small muted">A problem report was saved. Tap to see it and send it.</span></button>`;
-      $("#seeCrash").onclick = () => { setTab("settings"); setTimeout(() => { const d = $("#diag"); if (d) d.scrollIntoView({ behavior: "smooth" }); }, 700); };
+      $("#seeCrash").onclick = () => { setPage = "report"; setTab("settings"); };
     } else if (!state.settings.filterChosen) {
       $("#banner").innerHTML = `<button class="banner" style="display:block;width:calc(100% - 32px);text-align:left" id="pickLangs">
         <b>Only want certain languages?</b><span class="small muted">Hide languages and categories you never watch. Tap to choose.</span></button>`;
@@ -490,16 +504,30 @@ function renderSearch() {
   let t = null;
   q.oninput = () => { clearTimeout(t); t = setTimeout(() => doSearch(q.value), 250); };
   q.onkeydown = e => { if (e.key === "Enter") q.blur(); };
-  if (searchQ) doSearch(searchQ); else setTimeout(() => q.focus(), 50);
+  if (searchQ) doSearch(searchQ); else { showRecent(); setTimeout(() => q.focus(), 50); }
+}
+async function showRecent() {
+  const my = renderToken;
+  try {
+    const r = await api("/api/recent");
+    if (my !== renderToken || searchQ.trim()) return;
+    const list = r.recent || [];
+    $("#results").innerHTML = list.length ? `<h2>Recent searches</h2><div class="hscroll">${list.map(x =>
+      `<button class="btn small" data-rq="${esc(x)}">${esc(x)}</button>`).join("")}<button class="btn small muted" id="clearRecent">Clear</button></div>` : "";
+    $$("[data-rq]").forEach(b => b.onclick = () => { $("#q").value = b.dataset.rq; doSearch(b.dataset.rq); });
+    const c = $("#clearRecent"); if (c) c.onclick = async () => { await api("/api/recent", { clear: true }).catch(() => {}); $("#results").innerHTML = ""; };
+  } catch (e) { }
 }
 async function doSearch(v) {
   searchQ = v; const my = renderToken;
-  if (v.trim().length < 2) { $("#results").innerHTML = ""; return; }
+  if (v.trim().length < 2) { $("#results").innerHTML = ""; if (!v.trim()) showRecent(); return; }
   try {
     const d = await api("/api/search?q=" + encodeURIComponent(v));
     if (my !== renderToken || v !== searchQ) return;
     const sec = (t, list) => list.length ? `<h2>${t}</h2><div class="grid">${list.map(i => cardHtml(i)).join("")}</div>` : "";
-    const html = sec("Movies", d.movies) + sec("Series", d.series) + sec("Channels", d.live);
+    const close = d.close || [];
+    const html = sec("Movies", d.movies) + sec("Series", d.series) + sec("Channels", d.live) +
+      sec(d.movies.length || d.series.length ? "Close matches" : "Did you mean…", close);
     $("#results").innerHTML = `<div id="peopleTop"></div>${html}<div id="peopleEnd"></div>` + (html ? "" : `<div class="empty" id="noMatch">No matches.</div>`);
     // Actors and directors load after the titles (they come from TMDB).
     if (v.trim().length >= 3) {

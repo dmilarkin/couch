@@ -60,6 +60,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/options" -> json(options(q("kind") ?: "movie"))
             "/api/search" -> json(search(q("q") ?: ""))
             "/api/people" -> json(people(q("q") ?: ""))
+            "/api/recent" -> json(recent(body))
             "/api/item" -> json(item(q("id") ?: ""))
             "/api/play" -> play(body)
             "/api/channel" -> channel(body)
@@ -261,6 +262,12 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                 },
             )
             .put("profiles", profilesJson())
+            .put(
+                "provider",
+                app.provider.status.value.let { p ->
+                    JSONObject().put("problem", p.problem ?: JSONObject.NULL).put("expiry", p.expiry ?: JSONObject.NULL)
+                },
+            )
     }
 
     private fun profilesJson(): JSONObject {
@@ -407,6 +414,16 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             .put("movies", arr(r.movies.map(::itemJson)))
             .put("series", arr(r.series.map(::itemJson)))
             .put("live", arr(r.live.map(::itemJson)))
+            .put("close", arr(r.close.map(::itemJson)))
+    }
+
+    /** Recent searches: GET lists them; {q} adds one; {clear: true} empties the list. */
+    private fun recent(b: JSONObject): JSONObject {
+        when {
+            b.optBoolean("clear", false) -> app.prefs.clearRecentSearches()
+            b.optString("q").isNotBlank() -> app.prefs.addRecentSearch(b.optString("q"))
+        }
+        return JSONObject().put("ok", true).put("recent", JSONArray(app.prefs.recentSearches))
     }
 
     /** Actor and director rows for a search, like the TV's. Says why when it can't. */

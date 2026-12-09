@@ -239,8 +239,7 @@ class Xtream(private val http: OkHttpClient, val creds: Creds) {
      * Xtream's usual form: /timeshift/user/pass/minutes/2026-12-08:20-00/id.ts
      */
     fun catchupUrl(streamId: Long, start: String, minutes: Int): String {
-        val t = start.trim().replace(" ", ":").substringBeforeLast(":").replace(Regex("""(\d{2}):(\d{2})$"""), "$1-$2")
-        return "$root/timeshift/${creds.username}/${creds.password}/$minutes/$t/$streamId.ts"
+        return "$root/timeshift/${creds.username}/${creds.password}/$minutes/${TextTools.catchupStart(start)}/$streamId.ts"
     }
 
     fun streamUrl(kind: String, id: String, ext: String?): String {

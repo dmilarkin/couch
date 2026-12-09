@@ -129,11 +129,7 @@ class SubtitleService(private val app: CouchApp) {
     suspend fun shifted(f: File, ms: Long): File = withContext(Dispatchers.IO) {
         if (ms == 0L) return@withContext f
         val text = String(f.readBytes(), Charsets.ISO_8859_1)
-        val out = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})""").replace(text) { m ->
-            val (h, mi, s, milli) = m.destructured
-            val t = (((h.toLong() * 60 + mi.toLong()) * 60 + s.toLong()) * 1000 + milli.toLong() + ms).coerceAtLeast(0L)
-            "%02d:%02d:%02d,%03d".format(t / 3_600_000, t / 60_000 % 60, t / 1000 % 60, t % 1000)
-        }
+        val out = TextTools.shiftSrt(text, ms)
         val dst = File(f.parentFile, f.nameWithoutExtension + "_" + (if (ms < 0) "m${-ms}" else "p$ms") + ".srt")
         dst.writeBytes(out.toByteArray(Charsets.ISO_8859_1))
         dst

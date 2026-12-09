@@ -32,10 +32,15 @@ class MainActivity : ComponentActivity() {
         app.updater.checkIfDue()
         // TV just turned on: bring an old library up to date in the background, once you've settled in.
         app.refreshLibrarySoon()
+        app.provider.check()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         app.lastInputAt = SystemClock.uptimeMillis()
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            @Suppress("DEPRECATION")
+            Smoothness.onInput(windowManager.defaultDisplay.refreshRate)
+        }
         return try {
             super.dispatchKeyEvent(event)
         } catch (e: IllegalStateException) {
@@ -53,6 +58,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        Smoothness.summary()?.let { CrashLog.note(it) }
         super.onStop()
         app.inForeground = false
         app.lastStopAt = System.currentTimeMillis()

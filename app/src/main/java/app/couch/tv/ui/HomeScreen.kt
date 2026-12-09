@@ -1,5 +1,10 @@
 package app.couch.tv.ui
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -45,6 +50,7 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
     var localRows by remember { mutableStateOf(nav.homeRows) }
     var discoverRows by remember { mutableStateOf(nav.homeDiscover ?: emptyList()) }
     val cfg by app.prefs.config.collectAsState()
+    val provider by app.provider.status.collectAsState()
     val rows = localRows?.let { Repo.mergeHome(it, discoverRows, cfg) }
     val sync by app.sync.state.collectAsState()
     val homeVersion by app.bus.homeVersion.collectAsState()
@@ -128,12 +134,13 @@ fun HomeScreen(app: CouchApp, nav: Nav) {
 
         val list = rows
         when {
-            list == null -> Centered { Spinner() }
+            list == null -> SkeletonRows(4, top = TopBarHeight + 150.dp)
             list.isEmpty() -> MessageBox(
                 "Your library is empty",
                 if (sync.running) "Still loading, hang on…" else "Check the library filter in Settings, or refresh the library.",
             )
             else -> Column(Modifier.fillMaxSize().padding(top = TopBarHeight)) {
+                ProviderBanner(provider)
                 Hero(card, peek, heroArt?.logo)
                 LazyColumn(
                     state = nav.list("home"),
@@ -259,5 +266,23 @@ private fun Hero(card: Card?, peek: Peek?, logo: String?) {
                 )
             }
         }
+    }
+}
+
+/** A slim line above Home when the provider can't be reached, or the subscription is about to end. */
+@Composable
+private fun ProviderBanner(st: app.couch.tv.data.ProviderStatus) {
+    val text = st.problem ?: st.expiry ?: return
+    val color = if (st.problem != null) Color(0xFFFF453A) else Color(0xFFFF9F0A)
+    Row(
+        Modifier
+            .padding(start = ScreenPad, end = ScreenPad + QrReserve, top = 4.dp)
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Text(text, fontSize = 13.sp, maxLines = 2, lineHeight = 17.sp)
     }
 }

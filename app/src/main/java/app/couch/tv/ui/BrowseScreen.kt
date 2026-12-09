@@ -114,7 +114,7 @@ fun BrowseScreen(app: CouchApp, nav: Nav, kind: String) {
         }
 
         if (list.isEmpty() && !loadedOnce) {
-            Centered { Spinner() }
+            Box(Modifier.padding(start = ScreenPad, top = 14.dp)) { SkeletonGrid() }
         } else if (list.isEmpty() && !loading) {
             MessageBox("Nothing here", "Try another filter, or check the library filter in Settings.")
         } else {

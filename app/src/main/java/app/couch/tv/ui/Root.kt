@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.couch.tv.CouchApp
+import app.couch.tv.Smoothness
 import app.couch.tv.data.CatalogSync
 import app.couch.tv.remote.RemoteCommand
 import androidx.compose.ui.window.Dialog
@@ -40,6 +41,16 @@ fun CouchRoot(app: CouchApp) {
     val sync by app.sync.state.collectAsState()
     val profiles by app.profiles.state.collectAsState()
     val nav = remember { Nav() }
+    // Tell the smoothness meter which screen it's timing.
+    LaunchedEffect(nav.top, nav.tab) {
+        Smoothness.screen = when (val t = nav.top) {
+            Screen.Main -> nav.tab.label
+            is Screen.Movie -> "Movie page"
+            is Screen.Show -> "Series page"
+            is Screen.Player -> "Player"
+            Screen.LibraryFilter -> "Library filter"
+        }
+    }
     // A profile switch starts from Home, with fresh rows.
     LaunchedEffect(profiles.current) {
         nav.homeRows = null
