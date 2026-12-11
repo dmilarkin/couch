@@ -57,7 +57,8 @@ data class MetaInfo(
                 overview = o.str("overview"),
                 backdrop = o.str("backdrop"),
                 poster = o.str("poster"),
-                tmdbRating = o.optDouble("tmdbRating", 0.0),
+                // Older saved entries may hold a "10.0" from a single vote.
+                tmdbRating = TextTools.tmdbScore(o.optDouble("tmdbRating", 0.0), o.optInt("votes")),
                 votes = o.optInt("votes"),
                 genres = if (g == null) emptyList() else (0 until g.length()).map { g.optString(it) },
                 runtimeMin = o.optInt("runtimeMin"),
@@ -111,7 +112,7 @@ class MetaService(private val app: CouchApp) {
             overview = d.str("overview"),
             backdrop = d.str("backdrop_path")?.let { "https://image.tmdb.org/t/p/w1280$it" },
             poster = d.str("poster_path")?.let { "https://image.tmdb.org/t/p/w500$it" },
-            tmdbRating = d.optDouble("vote_average", 0.0),
+            tmdbRating = TextTools.tmdbScore(d.optDouble("vote_average", 0.0), d.optInt("vote_count")),
             votes = d.optInt("vote_count"),
             genres = genres,
             runtimeMin = runtime,

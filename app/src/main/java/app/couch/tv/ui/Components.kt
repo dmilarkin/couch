@@ -1,5 +1,6 @@
 package app.couch.tv.ui
 
+import app.couch.tv.data.TextTools
 import androidx.tv.material3.Glow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -798,7 +799,7 @@ fun formatRuntime(min: Int): String? = when {
     else -> "${min / 60}h ${min % 60}m"
 }
 
-fun ratingText(r: Double): String? = if (r > 0) "★ %.1f".format(r) else null
+fun ratingText(r: Double): String? = TextTools.believableRating(r).takeIf { it > 0 }?.let { "★ %.1f".format(it) }
 
 /**
  * Like launch, but if something fails (provider timeout, network drop) the error is noted in the

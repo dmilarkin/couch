@@ -59,12 +59,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.items
 import app.couch.tv.CouchApp
 import app.couch.tv.data.HomeLayout
+import app.couch.tv.data.Config
+import app.couch.tv.data.TextTools
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class SettingsPicker { PrefLang, SubLang, Ua, PermissionHelp, HomeRows, HomeRow, Profile }
+private enum class SettingsPicker { PrefLang, SubLang, Ua, PermissionHelp, HomeRows, HomeRow, Profile, SoundTiming }
 
 val SUB_LANGS = listOf(
     "en" to "English", "fr" to "French", "es" to "Spanish", "de" to "German", "it" to "Italian",
@@ -341,6 +343,14 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
                                         hint = "Switches the TV to 24 Hz for films and 50 Hz for European channels, so motion is smooth. The screen may blink as it switches.",
                                         onHint = setHint,
                                     ) { app.prefs.update { it.copy(matchFrameRate = !it.matchFrameRate) } }
+                                }
+                                item {
+                                    PaneRow(
+                                        "Sound timing",
+                                        value = TextTools.audioOffsetLabel(cfg.audioOffsetMs),
+                                        hint = "If voices don't match the lips (often because of a soundbar), move the sound earlier or later. Also in the player's Audio menu.",
+                                        onHint = setHint,
+                                    ) { picker = SettingsPicker.SoundTiming }
                                 }
                                 item { GroupGap() }
                                 item {
@@ -640,6 +650,24 @@ fun SettingsScreen(app: CouchApp, nav: Nav) {
             },
             onDismiss = { picker = null },
             message = "Some providers only allow certain apps. If streams refuse to play, try another one.",
+        )
+        SettingsPicker.SoundTiming -> SidePanel(
+            title = "Sound timing",
+            options = listOf(
+                Opt(-100, "Sound earlier by 0.1 s", "When voices come after the lips move"),
+                Opt(100, "Sound later by 0.1 s", "When voices come before the lips move"),
+                Opt(-25, "Earlier by 0.025 s"),
+                Opt(25, "Later by 0.025 s"),
+                Opt(0, "Reset"),
+            ),
+            isSelected = { false },
+            onSelect = { step ->
+                app.prefs.update {
+                    it.copy(audioOffsetMs = if (step == 0) 0 else (it.audioOffsetMs + step).coerceIn(-Config.AUDIO_OFFSET_MAX, Config.AUDIO_OFFSET_MAX))
+                }
+            },
+            onDismiss = { picker = null },
+            message = "Now: ${TextTools.audioOffsetLabel(cfg.audioOffsetMs)}. Easiest to judge while something is playing, from the player's Audio menu.",
         )
         SettingsPicker.PermissionHelp -> SidePanel(
             title = "Allow Couch to open itself",

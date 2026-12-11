@@ -400,7 +400,7 @@ class CatalogSync(private val app: CouchApp) {
             year = if (kind == "live") 0 else year,
             poster = poster,
             backdrop = m["backdrop_path"]?.takeIf { it.startsWith("http") },
-            rating = TitleParser.rating(m["rating"], m["rating_5based"]),
+            rating = TextTools.believableRating(TitleParser.rating(m["rating"], m["rating_5based"])),
             added = (m["added"] ?: m["last_modified"])?.toLongOrNull() ?: 0L,
             categoryId = catId,
             lang = lang,

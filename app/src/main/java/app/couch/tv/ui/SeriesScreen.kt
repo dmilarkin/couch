@@ -219,11 +219,12 @@ fun SeriesScreen(app: CouchApp, nav: Nav, id: String) {
                     if (!trailer.isNullOrBlank()) ActionButton("Trailer") { openTrailer(ctx, trailer) }
                 }
                 if (details.versions.size > 1) {
+                    val quality = rememberVersionQualities(app, details.versions.map { it.id })
                     Column(Modifier.padding(start = ScreenPad, top = 18.dp)) {
                         Text("Version", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(details.versions, key = { it.id }) { v ->
-                                ActionButton(app.repo.versionLabel(v), small = true, selected = v.id == item.id) {
+                                VersionChip(app.repo.versionLabel(v), quality?.get(v.id), loading = quality == null, selected = v.id == item.id) {
                                     if (v.id != item.id) nav.replaceTop(Screen.Show(v.id))
                                 }
                             }

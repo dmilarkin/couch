@@ -1,8 +1,10 @@
 package app.couch.tv.remote
 
+import app.couch.tv.data.TextTools
 import app.couch.tv.BuildConfig
 import app.couch.tv.CouchApp
 import app.couch.tv.data.HomeLayout
+import app.couch.tv.data.Config
 import app.couch.tv.CrashLog
 import app.couch.tv.data.Card
 import app.couch.tv.data.Category
@@ -62,6 +64,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
             "/api/people" -> json(people(q("q") ?: ""))
             "/api/recent" -> json(recent(body))
             "/api/item" -> json(item(q("id") ?: ""))
+            "/api/quality" -> json(quality(q("ids") ?: ""))
             "/api/play" -> play(body)
             "/api/channel" -> channel(body)
             "/api/profiles" -> profiles(body)
@@ -144,7 +147,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         .put("poster", app.art.peek(i)?.poster ?: ArtService.sharpen(i.poster) ?: JSONObject.NULL)
         .put("watched", app.repo.isWatched(i))
         .put("backdrop", i.backdrop ?: JSONObject.NULL)
-        .put("rating", i.rating)
+        .put("rating", TextTools.believableRating(i.rating))
         .put("lang", i.lang ?: JSONObject.NULL)
         .put("quality", i.quality ?: JSONObject.NULL)
         .put("genre", i.genre?.trim(',')?.replace(",", ", ") ?: JSONObject.NULL)
@@ -226,6 +229,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                     .put("hideWatched", cfg.hideWatched)
                     .put("matchFrameRate", cfg.matchFrameRate)
                     .put("subSize", cfg.subSize)
+                    .put("audioOffsetMs", cfg.audioOffsetMs)
                     .put("subBox", cfg.subBox)
                     .put("autoSubs", cfg.autoSubs)
                     .put("showAdult", cfg.showAdult)
@@ -259,6 +263,7 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                         )
                         .put("subOffsetMs", np.subOffsetMs ?: JSONObject.NULL)
                         .put("subSize", cfg.subSize)
+                        .put("audioOffsetMs", cfg.audioOffsetMs)
                 },
             )
             .put("profiles", profilesJson())
@@ -345,6 +350,11 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
                 hideWatched = bool("hideWatched") ?: c.hideWatched,
                 matchFrameRate = bool("matchFrameRate") ?: c.matchFrameRate,
                 subSize = if (b.has("subSize")) b.optInt("subSize", c.subSize).coerceIn(0, 3) else c.subSize,
+                audioOffsetMs = if (b.has("audioOffsetMs")) {
+                    b.optInt("audioOffsetMs", c.audioOffsetMs).coerceIn(-Config.AUDIO_OFFSET_MAX, Config.AUDIO_OFFSET_MAX)
+                } else {
+                    c.audioOffsetMs
+                },
                 subBox = bool("subBox") ?: c.subBox,
                 autoSubs = bool("autoSubs") ?: c.autoSubs,
             )
@@ -354,6 +364,12 @@ class RemoteServer(private val app: CouchApp, port: Int) : NanoHTTPD(port) {
         if (listOf("tmdbKey", "omdbKey", "osKey", "osUser", "osPass").any { b.has(it) }) KeepAlive.run(app, force = true)
         if (adultBefore != app.prefs.config.value.showAdult) app.sync.start()
         return json(JSONObject().put("ok", true).put("state", state()))
+    }
+
+    /** Picture and sound details for versions of a title, so the phone can show them next to each one. */
+    private fun quality(ids: String): JSONObject = runBlocking {
+        val map = app.repo.versionQualities(ids.split(',').map { it.trim() }.filter { it.isNotEmpty() })
+        JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }
     }
 
     private fun home(): JSONObject = runBlocking {

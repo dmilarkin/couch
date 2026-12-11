@@ -1,6 +1,8 @@
 package app.couch.tv
 
 import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.app.PendingIntent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -103,10 +105,12 @@ class Updater(private val app: CouchApp) {
                 val apk = File(dir, "couch.apk")
                 val part = File(dir, "couch.apk.part")
                 val req = Request.Builder().url(APK_URL).header("User-Agent", "Couch").build()
+                var expected = -1L
                 app.http.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) throw IllegalStateException("Download failed (${r.code})")
                     val body = r.body ?: throw IllegalStateException("Empty download")
                     val size = body.contentLength()
+                    expected = size
                     body.byteStream().use { input ->
                         part.outputStream().use { out ->
                             val buf = ByteArray(64 * 1024)
@@ -121,19 +125,70 @@ class Updater(private val app: CouchApp) {
                         }
                     }
                 }
-                if (part.length() < 100_000) throw IllegalStateException("The download looks broken. Try again.")
+                // Make sure the whole file arrived and is a real app before handing it over.
+                if (part.length() < 100_000 || (expected > 0 && part.length() != expected)) {
+                    throw IllegalStateException("The download stopped part way. Try again.")
+                }
+                @Suppress("DEPRECATION")
+                val info = ctx.packageManager.getPackageArchiveInfo(part.path, 0)
+                    ?: throw IllegalStateException("The download is damaged. Try again.")
                 apk.delete()
                 part.renameTo(apk)
+                CrashLog.note("Update downloaded: ${info.versionName} (${apk.length() / 1024} KB)")
                 _state.update { it.copy(phase = Phase.Installing, percent = 100) }
-                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
-                val intent = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(intent)
+                try {
+                    installWithSession(apk)
+                } catch (e: Exception) {
+                    // Older or unusual TVs: fall back to the system installer screen.
+                    CrashLog.note("Install session failed (${e.message}), using the installer screen")
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
+                    val intent = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(intent)
+                }
             } catch (e: Exception) {
                 _state.update { it.copy(phase = Phase.Failed, message = e.message ?: "Update failed") }
             }
         }
+    }
+
+    /**
+     * Installs through Android's own installer service, the way app stores do, rather than asking
+     * another app to open the file (which some TVs report as a broken package). The TV still asks
+     * you to confirm; the answer comes back to UpdateReceiver.
+     */
+    private fun installWithSession(apk: File) {
+        val pi = app.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(app.packageName)
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        val id = pi.createSession(params)
+        pi.openSession(id).use { s ->
+            apk.inputStream().use { input ->
+                s.openWrite("couch.apk", 0, apk.length()).use { out ->
+                    input.copyTo(out, 64 * 1024)
+                    s.fsync(out)
+                }
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pending = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java).setPackage(app.packageName), flags)
+            s.commit(pending.intentSender)
+        }
+    }
+
+    /** The installer said no: show why, in plain words. */
+    fun installFailed(status: Int, message: String?) {
+        val why = when (status) {
+            PackageInstaller.STATUS_FAILURE_ABORTED -> "Install cancelled."
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough space on the TV for the update."
+            PackageInstaller.STATUS_FAILURE_CONFLICT ->
+                "The TV refused the update because it's signed differently from the installed Couch. Install it once with the Downloader app; after that, updates from here work."
+            PackageInstaller.STATUS_FAILURE_INVALID -> "The update file was damaged. Try again."
+            else -> "The update didn't install" + (message?.let { ": $it" } ?: ".")
+        }
+        CrashLog.note("Update install failed ($status): ${message ?: "-"}")
+        _state.update { it.copy(phase = Phase.Failed, message = why) }
     }
 
     /** Opens the TV setting that lets Couch install apps. Returns false if the TV has no such screen. */

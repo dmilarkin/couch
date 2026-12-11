@@ -63,6 +63,8 @@ data class VodInfo(
     val tmdbId: String?,
     val releaseDate: String?,
     val country: String?,
+    /** What the provider says about the file: picture size, codecs, bitrate. Often missing. */
+    val quality: String? = null,
 )
 
 data class EpisodeInfo(
@@ -75,6 +77,7 @@ data class EpisodeInfo(
     val image: String?,
     val durationSecs: Int,
     val rating: Double,
+    val quality: String? = null,
 )
 
 data class SeasonInfo(val number: Int, val name: String, val cover: String?, val episodes: List<EpisodeInfo>)
@@ -289,6 +292,28 @@ class Xtream(private val http: OkHttpClient, val creds: Creds) {
                 tmdbId = i.str("tmdb_id")?.takeIf { it != "0" },
                 releaseDate = i.str("releasedate") ?: i.str("release_date"),
                 country = i.str("country"),
+                quality = qualityOf(i),
+            )
+        }
+
+        /**
+         * Providers that run ffprobe on their files put the result in "video", "audio" and "bitrate"
+         * (kbps). When there's nothing there, they send an empty list instead of an object.
+         */
+        fun qualityOf(info: JSONObject?): String? {
+            if (info == null) return null
+            val v = info.optJSONObject("video")
+            val a = info.optJSONObject("audio")
+            val kbps = info.str("bitrate")?.toDoubleOrNull()?.toInt()
+                ?: v?.str("bit_rate")?.toLongOrNull()?.let { (it / 1000).toInt() }
+                ?: 0
+            return TextTools.qualityLine(
+                width = v?.str("width")?.toIntOrNull() ?: 0,
+                height = v?.str("height")?.toIntOrNull() ?: 0,
+                videoCodec = v?.str("codec_name"),
+                audioCodec = a?.str("codec_name"),
+                channels = a?.str("channels")?.toIntOrNull() ?: 0,
+                kbps = kbps,
             )
         }
 
@@ -322,6 +347,7 @@ class Xtream(private val http: OkHttpClient, val creds: Creds) {
                     image = ei?.str("movie_image")?.takeIf { it.startsWith("http") },
                     durationSecs = dur,
                     rating = TitleParser.rating(ei?.str("rating"), null),
+                    quality = qualityOf(ei),
                 )
             }
             when (val eps = root.opt("episodes")) {

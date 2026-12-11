@@ -76,3 +76,53 @@ class ProviderTest {
         assertTrue(app.couch.tv.data.Provider.expiryNote(acc(now - day), now)!!.contains("ended"))
     }
 }
+
+class RatingTest {
+    @Test
+    fun aFewVotesAreNotAScore() {
+        assertEquals(0.0, TextTools.tmdbScore(10.0, 1), 0.0)
+        assertEquals(0.0, TextTools.tmdbScore(9.0, 19), 0.0)
+        assertEquals(7.4, TextTools.tmdbScore(7.4, 1200), 0.0)
+    }
+
+    @Test
+    fun perfectTensAreDropped() {
+        assertEquals(0.0, TextTools.believableRating(10.0), 0.0)
+        assertEquals(8.6, TextTools.believableRating(8.6), 0.0)
+        assertEquals(0.0, TextTools.believableRating(0.0), 0.0)
+    }
+}
+
+class QualityTest {
+
+    @Test
+    fun describesAVersionInOneLine() {
+        assertEquals(
+            "1080p · HEVC · Dolby Digital 5.1 · 6.2 Mbps",
+            TextTools.qualityLine(1920, 1080, "hevc", "ac3", 6, 6200),
+        )
+        assertEquals("4K · H.264 · AAC stereo", TextTools.qualityLine(3840, 2160, "h264", "aac", 2, 0))
+    }
+
+    @Test
+    fun wideFilmsStillCountAsTheirResolution() {
+        assertEquals("1080p", TextTools.resolutionLabel(1920, 800))
+        assertEquals("720p", TextTools.resolutionLabel(1280, 536))
+        assertEquals("4K", TextTools.resolutionLabel(3840, 1600))
+    }
+
+    @Test
+    fun nothingKnownMeansNoLine() {
+        assertEquals(null, TextTools.qualityLine(0, 0, null, null, 0, 0))
+        assertEquals("850 kbps", TextTools.qualityLine(0, 0, null, null, 0, 850))
+    }
+
+    @Test
+    fun soundTimingReadsNaturally() {
+        assertEquals("In sync", TextTools.audioOffsetLabel(0))
+        assertEquals("Sound 0.1 s earlier", TextTools.audioOffsetLabel(-100))
+        assertEquals("Sound 0.15 s later", TextTools.audioOffsetLabel(150))
+        assertEquals("Sound 1 s later", TextTools.audioOffsetLabel(1000))
+        assertEquals("Sound 0.05 s earlier", TextTools.audioOffsetLabel(-50))
+    }
+}

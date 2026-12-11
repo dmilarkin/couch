@@ -136,6 +136,8 @@ class SubtitleService(private val app: CouchApp) {
     }
 
     suspend fun download(fileId: Long): File = withContext(Dispatchers.IO) {
+        // Already downloaded (resuming a title with the same subtitles): no need to use up the daily quota.
+        File(app.cacheDir, "subs/$fileId.srt").takeIf { it.exists() && it.length() > 0 }?.let { return@withContext it }
         val key = app.prefs.config.value.osKey.trim()
         val tok = token(key)
         val body = JSONObject().put("file_id", fileId).put("sub_format", "srt").toString()

@@ -1,5 +1,10 @@
 package app.couch.tv.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.animation.core.animateFloatAsState
+import app.couch.tv.R
+import android.view.LayoutInflater
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateDpAsState
@@ -100,10 +105,15 @@ class PreviewState {
     }
 }
 
+/** How long after opening a page the preview appears. */
+private const val PREVIEW_AT_MS = 4_000L
+
+/** When it starts connecting, quietly, so the picture is ready to show at PREVIEW_AT_MS. */
+private const val PREVIEW_LOAD_MS = 1_200L
+
 /**
- * Starts a quiet preview after you've stayed on a page for a few seconds. source returns the
- * stream and where to start, or null for no preview. A new key (another version, another title)
- * starts over.
+ * Starts a quiet preview about four seconds after you open a page. source returns the stream and
+ * where to start, or null for no preview. A new key (another version, another title) starts over.
  */
 @Composable
 fun rememberPreview(app: CouchApp, key: Any?, source: suspend () -> Pair<String, Long>?): PreviewState {
@@ -113,19 +123,28 @@ fun rememberPreview(app: CouchApp, key: Any?, source: suspend () -> Pair<String,
 
     LaunchedEffect(key, enabled) {
         if (!enabled || key == null) return@LaunchedEffect
-        delay(3_500)
+        val opened = System.currentTimeMillis()
+        // Connect early and out of sight, so the picture can show right on time.
+        delay(PREVIEW_LOAD_MS)
         val (url, startMs) = try {
             source()
         } catch (e: Exception) {
             null
         } ?: return@LaunchedEffect
-        val (p, l) = startPreview(ctx, app, url, startMs) { state.showing = it }
+        var ready = false
+        val (p, l) = startPreview(ctx, app, url, startMs) { ok ->
+            ready = ok
+            if (!ok) state.showing = false
+        }
         state.listener = l
         state.url = url
         state.player = p
         CrashLog.note("Preview started")
+        while (!ready) delay(100)
+        val wait = PREVIEW_AT_MS - (System.currentTimeMillis() - opened)
+        if (wait > 0) delay(wait)
+        state.showing = true
         // Fade the sound in once the picture shows, up to a quiet level.
-        while (!state.showing) delay(200)
         for (i in 1..10) {
             if (state.handedOff) break
             p.volume = 0.03f * i
@@ -190,25 +209,28 @@ fun BoxScope.PreviewWindow(state: PreviewState) {
     val h by animateDpAsState(if (state.expanding) conf.screenHeightDp.dp else 198.dp, tween(260), label = "ph")
     val top by animateDpAsState(if (state.expanding) 0.dp else 56.dp, tween(260), label = "pt")
     val end by animateDpAsState(if (state.expanding) 0.dp else ScreenPad, tween(260), label = "pe")
-    // Until the first picture is ready the window stays out of the way (no black box).
+    // The window is laid out at full size from the start (a video surface that starts tiny and
+    // then grows can stay black on some TVs), and fades in once the picture is ready.
     val visible = state.showing || state.expanding
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 350 else 0), label = "pa")
     Box(
         Modifier
             .align(Alignment.TopEnd)
             .padding(top = top, end = end)
-            .size(if (visible) w else 1.dp, if (visible) h else 1.dp)
+            .size(w, h)
+            .alpha(alpha)
+            .clip(RoundedCornerShape(if (state.expanding) 0.dp else 10.dp))
             .background(Color.Black)
-            .then(if (state.expanding || !visible) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(2.dp))),
+            .then(if (state.expanding) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))),
     ) {
         AndroidView(
             factory = { c ->
-                PlayerView(c).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                (LayoutInflater.from(c).inflate(R.layout.preview_player, null) as PlayerView).apply {
                     player = p
                 }
             },
             modifier = Modifier.fillMaxSize(),
+            onRelease = { v -> if (v.player === p && !state.handedOff) v.player = null },
         )
     }
 }

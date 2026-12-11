@@ -3,6 +3,10 @@ package app.couch.tv.data
 import androidx.sqlite.db.SimpleSQLiteQuery
 import app.couch.tv.CouchApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -247,7 +251,7 @@ class Repo(private val app: CouchApp) {
         for (min in listOf(7.0, 6.0, 0.0)) {
             val list = items.query(
                 SimpleSQLiteQuery(
-                    "SELECT * FROM items WHERE kind = ? AND hidden = 0 AND rating >= ? ORDER BY RANDOM() LIMIT 80",
+                    "SELECT * FROM items WHERE kind = ? AND hidden = 0 AND rating >= ? AND rating < 9.8 ORDER BY RANDOM() LIMIT 80",
                     arrayOf<Any>(k, min),
                 ),
             ).filter { it.groupKey !in seen && it.id !in started && (it.poster != null || it.backdrop != null) }
@@ -321,6 +325,35 @@ class Repo(private val app: CouchApp) {
             Xtream.parseVodInfo(json)
         } catch (e: Exception) {
             c?.let { Xtream.parseVodInfo(it.json) }
+        }
+    }
+
+    /**
+     * Picture size, codecs and bitrate for each version (by item id), as far as the provider says.
+     * A movie's comes from its info page; a series uses its first episode that has any.
+     * Versions the provider says nothing about are left out.
+     */
+    suspend fun versionQualities(ids: List<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            ids.distinct().take(12).map { id ->
+                async {
+                    val q = withTimeoutOrNull(8_000) {
+                        try {
+                            val it = items.get(id) ?: return@withTimeoutOrNull null
+                            when (it.kind) {
+                                "movie" -> vodInfo(it.streamId)?.quality
+                                "series" -> seriesInfo(it.streamId).seasons.asSequence()
+                                    .flatMap { s -> s.episodes.asSequence() }
+                                    .firstNotNullOfOrNull { e -> e.quality }
+                                else -> null
+                            }
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                    q?.let { id to it }
+                }
+            }.awaitAll().filterNotNull().toMap()
         }
     }
 
@@ -567,7 +600,7 @@ class Repo(private val app: CouchApp) {
     /** Movies added to your library in the last week that are rated 6.8 or better, best first. */
     suspend fun freshArrivals(): List<Item> = withContext(Dispatchers.IO) {
         val since = System.currentTimeMillis() / 1000 - 7L * 86400
-        val sql = "SELECT * FROM items WHERE kind = 'movie' AND hidden = 0 AND added > ? AND rating >= 6.8 ORDER BY rating DESC, added DESC LIMIT 150"
+        val sql = "SELECT * FROM items WHERE kind = 'movie' AND hidden = 0 AND added > ? AND rating >= 6.8 AND rating < 9.8 ORDER BY rating DESC, added DESC LIMIT 150"
         items.query(SimpleSQLiteQuery(sql, arrayOf<Any>(since)))
             .distinctBy { it.groupKey }
             .filter { !isWatched(it) }
@@ -684,11 +717,30 @@ class Repo(private val app: CouchApp) {
         val visible = items.visibleCategoryIds("live").toHashSet()
         val cats = app.db.categories().list("live").filter { it.id in visible }
         val favLive = app.db.favorites().all().any { it.itemId.startsWith("live:") }
-        if (favLive) listOf(Category("live", FAV_CAT, "★ Favorites", null, -1, false)) + cats else cats
+        val top = listOfNotNull(
+            if (favLive) Category("live", FAV_CAT, "★ Favorites", null, -2, false) else null,
+            if (mostWatchedIds().isNotEmpty()) Category("live", MOST_CAT, "◷ Most watched", null, -1, false) else null,
+        )
+        top + cats
     }
 
     suspend fun channels(categoryId: String): List<Item> = withContext(Dispatchers.IO) {
-        if (categoryId == FAV_CAT) favoriteItems().filter { it.kind == "live" } else items.channels(categoryId)
+        when (categoryId) {
+            FAV_CAT -> favoriteItems().filter { it.kind == "live" }
+            MOST_CAT -> mostWatched()
+            else -> items.channels(categoryId)
+        }
+    }
+
+    /** Channels you've watched for a few minutes or more, most first: picked for you, no setup. */
+    private fun mostWatchedIds(limit: Int = 25): List<String> =
+        app.prefs.liveTimes().filter { it.value >= 180 }.entries.sortedByDescending { it.value }.take(limit).map { it.key }
+
+    suspend fun mostWatched(): List<Item> = withContext(Dispatchers.IO) {
+        val ids = mostWatchedIds()
+        if (ids.isEmpty()) return@withContext emptyList()
+        val byId = items.getAll(ids).filter { !it.hidden }.associateBy { it.id }
+        ids.mapNotNull { byId[it] }
     }
 
     private val epgCache = HashMap<Long, Pair<Long, List<EpgEntry>>>()
@@ -836,6 +888,7 @@ class Repo(private val app: CouchApp) {
 
     companion object {
         const val FAV_CAT = "__fav"
+        const val MOST_CAT = "__most"
 
         /**
          * Counts as watched at 90%, or with 3 minutes or less to go, so end credits don't leave

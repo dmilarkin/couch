@@ -44,6 +44,8 @@ data class Config(
     val subBox: Boolean = false,
     /** Get subtitles in your language from OpenSubtitles when a title has none. */
     val autoSubs: Boolean = true,
+    /** Moves the sound against the picture: above 0 the sound comes later, below 0 earlier. */
+    val audioOffsetMs: Int = 0,
     /** Home rows in your order (ids); rows not listed follow in their usual place. */
     val homeOrder: List<String> = emptyList(),
     /** Home rows you switched off. */
@@ -57,6 +59,7 @@ data class Config(
 
     companion object {
         const val DEFAULT_UA = "VLC/3.0.20 LibVLC/3.0.20"
+        const val AUDIO_OFFSET_MAX = 2000
     }
 }
 
@@ -102,7 +105,7 @@ class Prefs(ctx: Context) {
         )
 
         /** Per-person data: travels with your watching data (and swaps with profiles). */
-        val PERSONAL = setOf("cwDismissed", "newEpisodes")
+        val PERSONAL = setOf("cwDismissed", "newEpisodes", "liveTime", "subChoices")
     }
 
     private val sp = ctx.getSharedPreferences("couch", Context.MODE_PRIVATE)
@@ -143,6 +146,7 @@ class Prefs(ctx: Context) {
         subSize = sp.getInt("subSize", 1).coerceIn(0, 3),
         subBox = sp.getBoolean("subBox", false),
         autoSubs = sp.getBoolean("autoSubs", true),
+        audioOffsetMs = sp.getInt("audioOffsetMs", 0).coerceIn(-Config.AUDIO_OFFSET_MAX, Config.AUDIO_OFFSET_MAX),
         homeOrder = s("homeOrder").split(',').filter { it.isNotBlank() },
         homeHidden = (sp.getStringSet("homeHidden", null) ?: emptySet()).toSet(),
     )
@@ -174,6 +178,7 @@ class Prefs(ctx: Context) {
             .putInt("subSize", c.subSize)
             .putBoolean("subBox", c.subBox)
             .putBoolean("autoSubs", c.autoSubs)
+            .putInt("audioOffsetMs", c.audioOffsetMs)
             .putString("homeOrder", c.homeOrder.joinToString(","))
             .putStringSet("homeHidden", HashSet(c.homeHidden))
             .apply()
@@ -227,13 +232,59 @@ class Prefs(ctx: Context) {
     fun exportPersonal(): JSONObject = JSONObject()
         .put("cwDismissed", JSONObject(sp.getString("cwDismissed", null) ?: "{}"))
         .put("newEpisodes", JSONArray(newEpisodes.toList()))
+        .put("liveTime", jsonMap("liveTime"))
+        .put("subChoices", jsonMap("subChoices"))
 
     fun importPersonal(o: JSONObject?, replace: Boolean) {
         val dismissed = if (replace) JSONObject() else JSONObject(sp.getString("cwDismissed", null) ?: "{}")
         o?.optJSONObject("cwDismissed")?.let { d -> d.keys().forEach { k -> dismissed.put(k, d.optLong(k)) } }
         val fresh = (if (replace) emptySet() else newEpisodes) +
             (o?.optJSONArray("newEpisodes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList())
-        sp.edit().putString("cwDismissed", dismissed.toString()).putStringSet("newEpisodes", HashSet(fresh)).commit()
+        val times = if (replace) JSONObject() else jsonMap("liveTime")
+        o?.optJSONObject("liveTime")?.let { t -> t.keys().forEach { k -> times.put(k, maxOf(times.optLong(k), t.optLong(k))) } }
+        val subs = if (replace) JSONObject() else jsonMap("subChoices")
+        o?.optJSONObject("subChoices")?.let { t -> t.keys().forEach { k -> t.optJSONObject(k)?.let { subs.put(k, it) } } }
+        sp.edit()
+            .putString("cwDismissed", dismissed.toString())
+            .putStringSet("newEpisodes", HashSet(fresh))
+            .putString("liveTime", times.toString())
+            .putString("subChoices", subs.toString())
+            .commit()
+    }
+
+    private fun jsonMap(key: String): JSONObject = try {
+        JSONObject(sp.getString(key, null) ?: "{}")
+    } catch (e: Exception) {
+        JSONObject()
+    }
+
+    // ------------------------------------------------------------------ live TV watch time
+
+    /** Seconds watched per channel, for the automatic Most watched list. */
+    fun liveTimes(): Map<String, Long> {
+        val o = jsonMap("liveTime")
+        return o.keys().asSequence().associateWith { o.optLong(it) }
+    }
+
+    fun addLiveTime(channelId: String, seconds: Long) {
+        val o = jsonMap("liveTime")
+        o.put(channelId, o.optLong(channelId) + seconds)
+        sp.edit().putString("liveTime", o.toString()).apply()
+    }
+
+    // ------------------------------------------------------------------ subtitles per title
+
+    /** The subtitles you picked for a movie or series, to use again when you come back to it. */
+    fun subChoice(key: String): SubChoice? = jsonMap("subChoices").optJSONObject(key)?.let { SubChoice.from(it) }
+
+    fun saveSubChoice(key: String, choice: SubChoice) {
+        val o = jsonMap("subChoices")
+        o.remove(key)
+        o.put(key, choice.toJson())
+        // Keep the most recent few hundred.
+        val keys = o.keys().asSequence().toList()
+        if (keys.size > 300) keys.take(keys.size - 300).forEach { o.remove(it) }
+        sp.edit().putString("subChoices", o.toString()).apply()
     }
 
     /** The last few searches you opened something from, newest first. */
@@ -366,5 +417,40 @@ class Prefs(ctx: Context) {
         update { it.copy(server = "", username = "", password = "", hiddenCats = emptySet(), filterChosen = false) }
         lastSync = 0L
         account = null
+    }
+}
+
+/**
+ * Subtitles picked for one movie or series: off, a track in the stream (by language and name),
+ * or a file found online (by language, the file, the episode it was for, and any timing change).
+ */
+data class SubChoice(
+    val off: Boolean = false,
+    val language: String? = null,
+    val label: String? = null,
+    val online: Boolean = false,
+    val fileId: Long = 0L,
+    val forKey: String? = null,
+    val offsetMs: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("off", off)
+        .put("language", language ?: JSONObject.NULL)
+        .put("label", label ?: JSONObject.NULL)
+        .put("online", online)
+        .put("fileId", fileId)
+        .put("forKey", forKey ?: JSONObject.NULL)
+        .put("offsetMs", offsetMs)
+
+    companion object {
+        fun from(o: JSONObject) = SubChoice(
+            off = o.optBoolean("off"),
+            language = o.optString("language").takeIf { !o.isNull("language") && it.isNotBlank() },
+            label = o.optString("label").takeIf { !o.isNull("label") && it.isNotBlank() },
+            online = o.optBoolean("online"),
+            fileId = o.optLong("fileId"),
+            forKey = o.optString("forKey").takeIf { !o.isNull("forKey") && it.isNotBlank() },
+            offsetMs = o.optLong("offsetMs"),
+        )
     }
 }

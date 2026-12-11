@@ -1,5 +1,6 @@
 package app.couch.tv.ui
 
+import app.couch.tv.data.TextTools
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -214,11 +215,14 @@ fun MovieScreen(app: CouchApp, nav: Nav, id: String) {
                     )
                 }
                 if (details.versions.size > 1) {
+                    val quality = rememberVersionQualities(app, details.versions.map { it.id })
                     Column(Modifier.padding(start = ScreenPad, top = 18.dp)) {
                         Text("Version", fontSize = 14.sp, color = Muted, modifier = Modifier.padding(bottom = 8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(details.versions, key = { it.id }) { v ->
-                                ActionButton(app.repo.versionLabel(v), small = true, selected = v.id == version) { version = v.id }
+                                VersionChip(app.repo.versionLabel(v), quality?.get(v.id), loading = quality == null, selected = v.id == version) {
+                                    version = v.id
+                                }
                             }
                         }
                     }
@@ -266,7 +270,9 @@ fun MetaLine(bits: List<String>) {
 }
 
 @Composable
-fun RatingsLine(providerRating: Double, infoRating: Double, meta: MetaInfo?) {
+fun RatingsLine(providerRatingRaw: Double, infoRatingRaw: Double, meta: MetaInfo?) {
+    val providerRating = TextTools.believableRating(providerRatingRaw)
+    val infoRating = TextTools.believableRating(infoRatingRaw)
     val bits = listOfNotNull(
         meta?.imdbRating?.let { "IMDb $it" },
         meta?.rotten?.let { "Rotten Tomatoes $it" },
